@@ -460,7 +460,10 @@ def build_updated_manuscript_bytes(raw_bytes: bytes, filename: str, title: str, 
         return out.getvalue(), ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 
     # Build full cloned .docx manuscript with inline replacements + CYP + Glossary + Change Log
-    doc = Document(io.BytesIO(raw_bytes)) if fn.endswith(".docx") else Document()
+    doc = Document(io.BytesIO(raw_bytes))
+    for p in doc.paragraphs:
+        if p.text.strip() in ("Top of Form", "Bottom of Form"):
+            p.text = "" if fn.endswith(".docx") else Document()
     _orig_add_para = doc.add_paragraph
     def _clean_add_para(text='', style=None):
         return _orig_add_para(_clean_xml_text(text), style=style) if style is not None else _orig_add_para(_clean_xml_text(text))
