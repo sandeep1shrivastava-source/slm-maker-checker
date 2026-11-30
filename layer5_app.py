@@ -110,7 +110,7 @@ api_keys = {
     "anthropic": str(st.secrets.get("ANTHROPIC_API_KEY", "")).strip(),
 }
 
-tab_batch, tab_mcq, tab_slm, tab_book, tab_subj, tab_script_maker = st.tabs(["1. Batch Master Tracker (Google Sheet Multi-File)", "2. Single MCQ / QB Remediator (.xlsx)", "3. Aspect 1: Single Unit and PPTX Studio", "4. Aspect 2: 1-to-N Complete Book Compiler", "5. Aspect 3: Subject-Wide Cumulative QA", "6. Phase-1A: Video Script Maker (TP + SR)"])
+tab_script_maker, tab_batch, tab_mcq, tab_slm, tab_book, tab_subj = st.tabs(["1. Layer-1 Maker: Video Scripts (TP + SR)", "2. Layer-5 Batch Tracker (Post-Layer-4 Audit)", "3. Single MCQ / QB Remediator (.xlsx)", "4. Aspect 1: Single Unit and PPTX Studio", "5. Aspect 2: 1-to-N Complete Book Compiler", "6. Aspect 3: Subject-Wide Cumulative QA"])
 
 with tab_batch:
     st.subheader("Batch Multi-File Remediation via Master Tracker Google Sheet")
