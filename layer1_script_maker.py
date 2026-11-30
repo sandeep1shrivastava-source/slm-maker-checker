@@ -642,25 +642,16 @@ def build_institutional_script_docx(
 # ------------------------------------------------------------------------------
 # STREAMLIT UI WORKFLOW (STEPS 1 -> 2 -> 3)
 # ------------------------------------------------------------------------------
-def render_script_maker_ui(
-    credentials,
-    gemini_api_key: str,
-    model_name: str = DEFAULT_MODEL,
-):
+def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAULT_MODEL, drive_svc=None, sheets_svc=None, default_drive_folder=""):
     st.subheader("Phase-1A: UGC-DEB / SWAYAM Video Script Maker (v3.20)")
-    st.caption(
-        "Parses syllabus/structure from Master Tracker Sheet, generates TP (20–30 min) + "
-        "SR (Intro/Outro) .docx scripts, uploads to Google Drive, and syncs Video Script Link."
-    )
-
-    if not credentials:
-        st.warning("Connect Google Drive / Sheets credentials first.")
-        return
+    if drive_svc is None or sheets_svc is None:
+        if not credentials:
+            st.warning("Sign in with Google Drive and Sheets first.")
+            return
+        drive_svc, sheets_svc = get_google_services(credentials)
     if not gemini_api_key:
-        st.warning("Provide a valid Gemini API key in the sidebar.")
+        st.warning("GEMINI_API_KEY is missing.")
         return
-
-    drive_svc, sheets_svc = get_google_services(credentials)
     client = genai.Client(api_key=gemini_api_key)
 
     with st.expander("1. Master Tracker & Credit Structure Configuration", expanded=True):

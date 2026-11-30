@@ -4,6 +4,7 @@ import pandas as pd
 import streamlit as st
 from datetime import datetime
 from layer3_auth import require_team_auth
+from layer1_script_maker import render_script_maker_ui
 from layer5_content_enhancer import (
     auto_clean_mcq_workbook,
     build_surgical_fixit_prompt,
@@ -109,13 +110,7 @@ api_keys = {
     "anthropic": str(st.secrets.get("ANTHROPIC_API_KEY", "")).strip(),
 }
 
-tab_batch, tab_mcq, tab_slm, tab_book, tab_subj = st.tabs([
-    "1. Batch Master Tracker (Google Sheet Multi-File)",
-    "2. Single MCQ / QB Remediator (.xlsx)",
-    "3. Aspect 1: Single Unit & PPTX Studio",
-    "4. Aspect 2: 1-to-N Complete Book Compiler",
-    "5. Aspect 3: Subject-Wide Cumulative QA",
-])
+tab_batch, tab_mcq, tab_slm, tab_book, tab_subj, tab_script_maker = st.tabs(["1. Batch Master Tracker (Google Sheet Multi-File)", "2. Single MCQ / QB Remediator (.xlsx)", "3. Aspect 1: Single Unit and PPTX Studio", "4. Aspect 2: 1-to-N Complete Book Compiler", "5. Aspect 3: Subject-Wide Cumulative QA", "6. Phase-1A: Video Script Maker (TP + SR)"])
 
 with tab_batch:
     st.subheader("Batch Multi-File Remediation via Master Tracker Google Sheet")
@@ -580,3 +575,7 @@ with tab_subj:
         d1, d2 = st.columns(2)
         d1.download_button(f"Download {s_code}_Cumulative_QA_Dossier.xlsx", data=xl_bytes, file_name=f"{s_code}_Cumulative_QA_Dossier.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
         d2.download_button(f"Download {s_code}_Subject_QA_Release_Certificate.docx", data=cert_bytes, file_name=f"{s_code}_Subject_QA_Release_Certificate.docx", mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document", type="primary", use_container_width=True)
+
+
+with tab_script_maker:
+    render_script_maker_ui(gemini_api_key=api_keys.get("gemini", ""), model_name="gemini-3-flash-preview", drive_svc=drive_svc, sheets_svc=sheets_svc, default_drive_folder=target_drive_url)
