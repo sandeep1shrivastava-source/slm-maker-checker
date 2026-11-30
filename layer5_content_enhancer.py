@@ -321,7 +321,7 @@ def parse_layer4_docx_report(report_source) -> dict:
     }
 
 def extract_manuscript_text(raw_bytes: bytes, filename: str) -> str:
-    fn = filename.lower()
+    fn = filename.strip().lower()
     if fn.endswith(".docx"):
         d = Document(io.BytesIO(raw_bytes))
         blocks = [p.text.strip() for p in d.paragraphs if p.text.strip()]
@@ -356,6 +356,26 @@ def extract_manuscript_text(raw_bytes: bytes, filename: str) -> str:
                     parts.append(f"[Speaker Notes]: {nt}")
             slides_out.append("\n".join(parts))
         return "\n\n".join(slides_out)
+    if fn.endswith(".xlsx"):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True)
+        out_s = []
+        for sh in wb.sheetnames:
+            ws = wb[sh]
+            out_s.append(f"[Sheet: {sh}]")
+            for row in ws.iter_rows(values_only=True):
+                vals = [str(v).strip() for v in row if v is not None and str(v).strip()]
+                if vals: out_s.append(" ; ".join(vals))
+        return chr(10).join(out_s)
+    if raw_bytes[:2] == b"PK":
+        import zipfile, xml.etree.ElementTree as ET
+        texts = []
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            for name in sorted(zf.namelist()):
+                if name.endswith(".xml") and ("document" in name or "slide" in name or "sharedStrings" in name):
+                    root = ET.fromstring(zf.read(name))
+                    texts.append(" ".join(t.strip() for t in root.itertext() if t and t.strip()))
+        return (chr(10)*2).join(texts)
     return raw_bytes.decode("utf-8", errors="ignore")
 
 
@@ -396,10 +416,26 @@ def build_updated_manuscript_bytes(raw_bytes: bytes, filename: str, title: str, 
     elif not isinstance(payload, dict):
         payload = {}
     """Clones the original .docx/.pptx/.txt manuscript and embeds approved Layer-5 fixes inline (Zero-Risk Clone-on-Write)."""
-    fn = filename.lower()
+    fn = filename.strip().lower()
     rewrites = payload.get("prose_rewrites", []) or []
     cyps = payload.get("cyp_questions", []) or []
     glossary = payload.get("glossary_terms", []) or []
+
+    if fn.endswith(".xlsx"):
+        import openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes))
+        if "Layer5_Remediation_Log" in wb.sheetnames: del wb["Layer5_Remediation_Log"]
+        ws_log = wb.create_sheet(title="Layer5_Remediation_Log")
+        ws_log.append(["Issue / Finding", "Original Excerpt", "Layer-5 Revised Text"])
+        ws_log.append(["Executive Summary", "", _clean_xml_text(payload.get("executive_summary", "All Layer-4 findings addressed."))])
+        for rw in rewrites:
+            if isinstance(rw, dict):
+                ws_log.append([_clean_xml_text(rw.get("issue", "")), _clean_xml_text(rw.get("original_excerpt", "")), _clean_xml_text(rw.get("revised_text", ""))])
+        for cyp in cyps:
+            if isinstance(cyp, dict):
+                ws_log.append(["Added Assessment Item", _clean_xml_text(cyp.get("question", "")), _clean_xml_text(cyp.get("answer", ""))])
+        out_x = io.BytesIO(); wb.save(out_x)
+        return out_x.getvalue(), ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
     if fn.endswith(".pptx"):
         prs = pptx.Presentation(io.BytesIO(raw_bytes))
