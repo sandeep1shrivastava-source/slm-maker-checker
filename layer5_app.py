@@ -179,7 +179,7 @@ with tab_batch:
                         sheet_r = hdr_row_1idx + 1 + offset
                         orig_ms_u = _cell(rvals, col_ms)
                         prev_l5_u = _cell(rvals, latest_ms_col) if latest_ms_col else ""
-                        ms_u = prev_l5_u if extract_drive_id(prev_l5_u) else orig_ms_u
+                        ms_u = orig_ms_u if st.session_state.get("l5_force_orig", True) else (prev_l5_u if extract_drive_id(prev_l5_u) else orig_ms_u)
                         prev_rp_u = _cell(rvals, latest_rp_col) if latest_rp_col else ""
                         rp_u = prev_rp_u if extract_drive_id(prev_rp_u) else _cell(rvals, col_rep)
                         hist_txt = _cell(rvals, hist_col_existing) if hist_col_existing else ""
@@ -220,6 +220,7 @@ with tab_batch:
                         if not target_folder_id:
                             st.warning("Paste a Destination Google Drive Root Folder URL in the left sidebar so updated manuscripts can be saved and linked in the next columns of the sheet.")
 
+                        st.checkbox("Source from Clean Original Manuscripts (recommended to bypass any prior corrupted _v1_ files)", value=True, key="l5_force_orig")
                         if st.button(f"Run Batch Layer-5 Remediation on {len(selected_rows)} Selected Row(s)", type="primary", use_container_width=True, disabled=not (selected_rows and target_folder_id)):
                             lower_hdrs = [h.lower() for h in raw_headers]
                             write_l5_hdrs = False
@@ -343,7 +344,7 @@ with tab_batch:
                                             b_io = io.BytesIO()
                                             wb.save(b_io)
                                             final_bytes = b_io.getvalue()
-                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(topic)}_v{cyc_n}_{ts}.xlsx"
+                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}.xlsx"
                                             mime_t = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                                             edits_cnt = sum(stats.get(k, 0) for k in ("headers_fixed", "keys_normalized", "metadata_realigned", "duplicates_removed", "banners_stripped", "stems_diversified"))
                                             st_lbl = f"Remediated v{cyc_n} ({edits_cnt} fixes | R1={r1_parsed.get('overall_score', '')})"
@@ -360,7 +361,7 @@ with tab_batch:
                                             pl = call_layer5_llm(pr, ai_provider, api_keys, fb)
                                             pl = {'prose_rewrites': pl} if isinstance(pl, list) else (pl if isinstance(pl, dict) else {})
                                             final_bytes, ext_out, mime_t = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
-                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(topic)}_v{cyc_n}_{ts}{ext_out}"
+                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}{ext_out}"
                                             st_lbl = f"Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
 
                                         zf.writestr(out_name, final_bytes)
