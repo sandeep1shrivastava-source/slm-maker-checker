@@ -129,7 +129,8 @@ def _l5_sso():
     exp_sig=hmac.new(sec.encode(),f"{u}:{exp}".encode(),hashlib.sha256).hexdigest()
     return u if hmac.compare_digest(sig,exp_sig) else None
 def require_team_auth() -> bool:
-    is_l5=str(st.session_state.get("_app_layer_mode","l4")).lower()=="l5"
+    _mode=str(st.session_state.get("_app_layer_mode","l4")).lower()
+    is_l5=_mode=="l5"
     if is_l5 and not st.session_state.get("layer3_auth_ok",False) and _l5_sso():
         u=_l5_sso(); tok=create_signed_auth_token(u); st.session_state.update({"layer3_auth_ok":True,"layer3_auth_user":u,"layer3_auth_token":tok}); st.query_params.clear(); st.query_params["_auth"]=tok
     approved = parse_approved_emails(layer5=is_l5)
@@ -172,7 +173,8 @@ def require_team_auth() -> bool:
 
     _, col_mid, _ = st.columns([1, 1.5, 1])
     with col_mid:
-        st.markdown(("## 🔐 Step 1: Layer-5 Content Enhancement Studio Sign-In" if is_l5 else "## 🔐 Step 1: Layer-4 Workplace Sign-In"))
+        _hdr={"l1":"## 🔐 Step 1: Layer-1 Content & Script Maker Sign-In","l5":"## 🔐 Step 1: Layer-5 Content Enhancement Studio Sign-In"}.get(_mode,"## 🔐 Step 1: Layer-4 Workplace Sign-In")
+        st.markdown(_hdr)
         st.caption("Verify your approved email ID via 6-digit OTP once to enter the QA workspace.")
 
         tab_labels = (["📧 Email ID + OTP Login"] if approved else []) + (
