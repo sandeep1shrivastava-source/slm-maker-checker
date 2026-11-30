@@ -1,0 +1,908 @@
+import io
+import json
+import re
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+import streamlit as st
+from docx import Document
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement, parse_xml
+from docx.oxml.ns import nsdecls, qn
+from docx.shared import Inches, Pt
+from google import genai
+from google.genai import types
+from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
+
+# ==============================================================================
+# PHASE-1A: UGC-DEB / SWAYAM VIDEO SCRIPT MAKER (v3.20)
+# ==============================================================================
+
+DEFAULT_MODEL = "gemini-3-flash-preview"
+FALLBACK_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash"]
+
+SCOPES = [
+    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/spreadsheets",
+]
+
+
+# ------------------------------------------------------------------------------
+# GOOGLE DRIVE & SHEETS HELPERS
+# ------------------------------------------------------------------------------
+def get_google_services(credentials):
+    drive_svc = build("drive", "v3", credentials=credentials, cache_discovery=False)
+    sheets_svc = build("sheets", "v4", credentials=credentials, cache_discovery=False)
+    return drive_svc, sheets_svc
+
+
+def extract_id_from_url(url_or_id: str) -> str:
+    if not url_or_id:
+        return ""
+    val = str(url_or_id).strip()
+    patterns = [
+        r"/spreadsheets/d/([a-zA-Z0-9-_]+)",
+        r"/document/d/([a-zA-Z0-9-_]+)",
+        r"/file/d/([a-zA-Z0-9-_]+)",
+        r"/folders/([a-zA-Z0-9-_]+)",
+        r"[?&]id=([a-zA-Z0-9-_]+)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, val)
+        if m:
+            return m.group(1)
+    if re.fullmatch(r"[a-zA-Z0-9-_]{15,}", val):
+        return val
+    return ""
+
+
+def read_sheet_rows(
+    sheets_svc, spreadsheet_id: str, sheet_name: str
+) -> Tuple[List[str], List[List[str]]]:
+    range_name = f"'{sheet_name}'!A1:ZZ" if sheet_name else "A1:ZZ"
+    resp = (
+        sheets_svc.spreadsheets()
+        .values()
+        .get(spreadsheetId=spreadsheet_id, range=range_name)
+        .execute()
+    )
+    values = resp.get("values", [])
+    if not values:
+        return [], []
+    headers = [str(h).strip() for h in values[0]]
+    rows = values[1:]
+    return headers, rows
+
+
+def col_index_to_letter(idx: int) -> str:
+    """0-based column index to A1 column letter."""
+    result = ""
+    n = idx + 1
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        result = chr(65 + rem) + result
+    return result
+
+
+def ensure_output_column(
+    sheets_svc,
+    spreadsheet_id: str,
+    sheet_name: str,
+    headers: List[str],
+    target_col_name: str = "Video Script Link",
+) -> Tuple[int, List[str]]:
+    for idx, h in enumerate(headers):
+        if h.strip().lower() == target_col_name.strip().lower():
+            return idx, headers
+
+    new_idx = len(headers)
+    col_letter = col_index_to_letter(new_idx)
+    cell_range = f"'{sheet_name}'!{col_letter}1" if sheet_name else f"{col_letter}1"
+    sheets_svc.spreadsheets().values().update(
+        spreadsheetId=spreadsheet_id,
+        range=cell_range,
+        valueInputOption="USER_ENTERED",
+        body={"values": [[target_col_name]]},
+    ).execute()
+    updated_headers = headers + [target_col_name]
+    return new_idx, updated_headers
+
+
+def write_sheet_cell(
+    sheets_svc,
+    spreadsheet_id: str,
+    sheet_name: str,
+    row_number_1based: int,
+    col_idx_0based: int,
+    value: str,
+):
+    col_letter = col_index_to_letter(col_idx_0based)
+    cell_range = (
+        f"'{sheet_name}'!{col_letter}{row_number_1based}"
+        if sheet_name
+        else f"{col_letter}{row_number_1based}"
+    )
+    sheets_svc.spreadsheets().values().update(
+        spreadsheetId=spreadsheet_id,
+        range=cell_range,
+        valueInputOption="USER_ENTERED",
+        body={"values": [[value]]},
+    ).execute()
+
+
+def fetch_drive_text_or_docx(drive_svc, url_or_id: str) -> str:
+    file_id = extract_id_from_url(url_or_id)
+    if not file_id:
+        return str(url_or_id).strip()
+
+    meta = (
+        drive_svc.files()
+        .get(fileId=file_id, fields="id,name,mimeType", supportsAllDrives=True)
+        .execute()
+    )
+    mime = meta.get("mimeType", "")
+
+    buf = io.BytesIO()
+    if mime == "application/vnd.google-apps.document":
+        request = drive_svc.files().export_media(
+            fileId=file_id,
+            mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        buf.seek(0)
+        return extract_text_from_docx_bytes(buf.getvalue())
+
+    if mime == "application/vnd.google-apps.spreadsheet":
+        request = drive_svc.files().export_media(fileId=file_id, mimeType="text/csv")
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        return buf.getvalue().decode("utf-8", errors="ignore")
+
+    request = drive_svc.files().get_media(fileId=file_id, supportsAllDrives=True)
+    downloader = MediaIoBaseDownload(buf, request)
+    done = False
+    while not done:
+        _, done = downloader.next_chunk()
+    raw = buf.getvalue()
+
+    if (
+        mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        or meta.get("name", "").lower().endswith(".docx")
+    ):
+        return extract_text_from_docx_bytes(raw)
+
+    return raw.decode("utf-8", errors="ignore")
+
+
+def extract_text_from_docx_bytes(data: bytes) -> str:
+    doc = Document(io.BytesIO(data))
+    parts: List[str] = []
+    for p in doc.paragraphs:
+        t = p.text.strip()
+        if t:
+            parts.append(t)
+    for tbl in doc.tables:
+        for row in tbl.rows:
+            cells = [c.text.strip().replace("\n", " ") for c in row.cells]
+            if any(cells):
+                parts.append(" | ".join(cells))
+    return "\n".join(parts)
+
+
+def get_or_create_subfolder(drive_svc, parent_folder_id: str, folder_name: str) -> str:
+    safe_name = folder_name.replace("'", "\\'")
+    query = (
+        f"name = '{safe_name}' and "
+        f"'{parent_folder_id}' in parents and "
+        f"mimeType = 'application/vnd.google-apps.folder' and trashed = false"
+    )
+    res = (
+        drive_svc.files()
+        .list(
+            q=query,
+            fields="files(id, name)",
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        )
+        .execute()
+    )
+    files = res.get("files", [])
+    if files:
+        return files[0]["id"]
+
+    folder_meta = {
+        "name": folder_name,
+        "mimeType": "application/vnd.google-apps.folder",
+        "parents": [parent_folder_id],
+    }
+    created = (
+        drive_svc.files()
+        .create(body=folder_meta, fields="id", supportsAllDrives=True)
+        .execute()
+    )
+    return created["id"]
+
+
+def upload_docx_to_drive(
+    drive_svc, parent_folder_id: str, filename: str, docx_bytes: bytes
+) -> str:
+    safe_name = filename.replace("'", "\\'")
+    query = (
+        f"name = '{safe_name}' and "
+        f"'{parent_folder_id}' in parents and trashed = false"
+    )
+    existing = (
+        drive_svc.files()
+        .list(
+            q=query,
+            fields="files(id, webViewLink)",
+            supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
+        )
+        .execute()
+        .get("files", [])
+    )
+
+    media = MediaIoBaseUpload(
+        io.BytesIO(docx_bytes),
+        mimetype="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        resumable=True,
+    )
+
+    if existing:
+        file_id = existing[0]["id"]
+        updated = (
+            drive_svc.files()
+            .update(
+                fileId=file_id,
+                media_body=media,
+                fields="id, webViewLink",
+                supportsAllDrives=True,
+            )
+            .execute()
+        )
+        return updated.get("webViewLink", f"https://drive.google.com/file/d/{file_id}/view")
+
+    file_meta = {
+        "name": filename,
+        "parents": [parent_folder_id],
+        "mimeType": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    created = (
+        drive_svc.files()
+        .create(
+            body=file_meta,
+            media_body=media,
+            fields="id, webViewLink",
+            supportsAllDrives=True,
+        )
+        .execute()
+    )
+    return created.get(
+        "webViewLink", f"https://drive.google.com/file/d/{created['id']}/view"
+    )
+
+
+# ------------------------------------------------------------------------------
+# GEMINI GENERATION WITH RETRY & JSON STRUCTURE EXTRACTION
+# ------------------------------------------------------------------------------
+def call_gemini_with_retry(
+    client: genai.Client,
+    prompt: str,
+    model_name: str = DEFAULT_MODEL,
+    response_mime_type: Optional[str] = None,
+    max_retries: int = 4,
+) -> str:
+    models_to_try = [model_name] + [m for m in FALLBACK_MODELS if m != model_name]
+    last_err = None
+
+    for m in models_to_try:
+        for attempt in range(max_retries):
+            try:
+                cfg_kwargs: Dict[str, Any] = {
+                    "temperature": 0.45,
+                    "max_output_tokens": 8192,
+                }
+                if response_mime_type:
+                    cfg_kwargs["response_mime_type"] = response_mime_type
+
+                response = client.models.generate_content(
+                    model=m,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(**cfg_kwargs),
+                )
+                text = (response.text or "").strip()
+                if text:
+                    return text
+            except Exception as e:
+                last_err = e
+                wait_s = min(30, (2 ** attempt) * 2)
+                time.sleep(wait_s)
+    raise RuntimeError(f"Gemini generation failed after retries: {last_err}")
+
+
+def parse_syllabus_structure(
+    client: genai.Client,
+    course_title: str,
+    syllabus_text: str,
+    units_per_subject: int,
+    topics_per_unit: int,
+    scripts_per_unit: int,
+    model_name: str,
+) -> Dict[str, Any]:
+    prompt = f"""
+You are an Indian Higher Education curriculum architect adhering strictly to UGC-DEB and SWAYAM Four-Quadrant guidelines.
+
+Analyze the provided syllabus / course structure for "{course_title}" and map it cleanly into an exact credit-based modular plan:
+- Target Units: {units_per_subject}
+- Target Topics per Unit: {topics_per_unit}
+- Target Video Scripts per Unit: {scripts_per_unit}
+
+SYLLABUS / REFERENCE CONTENT:
+{syllabus_text[:28000]}
+
+Return ONLY valid JSON with this exact schema:
+{{
+  "course_title": "{course_title}",
+  "units": [
+    {{
+      "unit_number": 1,
+      "unit_title": "Unit Title",
+      "topics": ["Topic 1", "Topic 2"],
+      "scripts": [
+        {{
+          "script_number": 1,
+          "script_title": "Descriptive Script Title",
+          "covered_topics": ["Topic 1", "Topic 2"],
+          "learning_objectives": ["LO1", "LO2"],
+          "indian_case_context": "Specific Indian industry, policy, or real-world example relevant to this script"
+        }}
+      ]
+    }}
+  ]
+}}
+Ensure every unit has exactly {scripts_per_unit} script entries covering the unit's topics logically without overlap or omission.
+"""
+    raw = call_gemini_with_retry(
+        client=client,
+        prompt=prompt,
+        model_name=model_name,
+        response_mime_type="application/json",
+    )
+    cleaned = re.sub(r"^```json\s*|\s*```$", "", raw.strip(), flags=re.IGNORECASE)
+    return json.loads(cleaned)
+
+
+def generate_tp_script(
+    client: genai.Client,
+    course_title: str,
+    unit_num: int,
+    unit_title: str,
+    script_meta: Dict[str, Any],
+    syllabus_excerpt: str,
+    model_name: str,
+) -> str:
+    prompt = f"""
+You are a senior Indian university professor recording a SWAYAM / UGC-DEB Quadrant-1 e-Tutorial video lecture.
+Write a complete, broadcast-ready Teleprompter Script (TP) for a 20 to 30 minute lecture (target 2,800 to 3,600 words of spoken essay prose).
+
+COURSE: {course_title}
+UNIT {unit_num}: {unit_title}
+SCRIPT {script_meta.get('script_number')}: {script_meta.get('script_title')}
+TOPICS COVERED: {', '.join(script_meta.get('covered_topics', []))}
+LEARNING OBJECTIVES: {', '.join(script_meta.get('learning_objectives', []))}
+SUGGESTED INDIAN CONTEXT HOOK: {script_meta.get('indian_case_context', '')}
+
+SYLLABUS REFERENCE:
+{syllabus_excerpt[:10000]}
+
+MANDATORY INSTITUTIONAL & STYLE RULES (STRICTLY ENFORCED):
+1. Opening: Begin the spoken script directly with "Hello Learners!" followed by a warm, engaging academic welcome and an Indian real-world hook (Indian enterprise, RBI/SEBI/NITI Aayog/ISRO/MSME/Indian market context).
+2. Continuous Teleprompter Essay Prose: Write strictly as smooth, natural spoken paragraphs meant to be read off a studio teleprompter.
+3. ZERO Numbered Sub-Headings: Do NOT use numbered headings (no "1.", "1.1", "2.", "Section 1", or Markdown `#` headers) anywhere inside the body prose. Transition between concepts naturally using spoken connective prose.
+4. Mandatory Bold Inline Pedagogical Cues: Weave these exact bold cues naturally inside the spoken paragraphs where appropriate:
+   - **Pause and ask** (at least 2–3 reflective questions posed directly to learners mid-lecture)
+   - **Quick consolidation** (mid-lecture synthesis checkpoints)
+   - **In short** (crisp spoken takeaways after complex explanations)
+   - **Coming up next** (smooth bridge to the next concept or next session at the close)
+5. Academic Depth: Explain theoretical foundations, step-by-step frameworks, applied numerical/analytical illustrations where relevant, common misconceptions, and Indian regulatory/industry applications at postgraduate/undergraduate university rigor.
+6. Output ONLY the clean teleprompter text—no meta-commentary, no camera/B-roll brackets, no word count notes.
+"""
+    return call_gemini_with_retry(client=client, prompt=prompt, model_name=model_name)
+
+
+def generate_sr_script(
+    client: genai.Client,
+    course_title: str,
+    unit_num: int,
+    unit_title: str,
+    script_meta: Dict[str, Any],
+    tp_text: str,
+    model_name: str,
+) -> str:
+    prompt = f"""
+You are a senior Indian university faculty presenter recording a SWAYAM / UGC-DEB studio anchor segment (SR — Studio Recording Intro & Outro) accompanying the main Teleprompter lecture.
+
+COURSE: {course_title}
+UNIT {unit_num}: {unit_title}
+SCRIPT {script_meta.get('script_number')}: {script_meta.get('script_title')}
+TOPICS COVERED: {', '.join(script_meta.get('covered_topics', []))}
+
+MAIN LECTURE SUMMARY CONTEXT:
+{tp_text[:6000]}
+
+MANDATORY FORMAT & RULES:
+Produce TWO clearly labeled spoken blocks only:
+1. STUDIO INTRO (2 Minutes | ~260–320 words):
+   - Open with "Hello Learners!"
+   - Introduce the course, Unit {unit_num}, and the specific focus of this session.
+   - Establish why this topic matters in contemporary Indian industry, governance, or research, and state the session's learning outcomes in clear spoken prose.
+2. STUDIO OUTRO (2 Minutes | ~260–320 words):
+   - Recap the core conceptual pillars covered in this lecture using spoken transitions.
+   - Prompt learners to engage with the Quadrant-2 e-Content (SLM chapter) and Quadrant-3 self-assessment quiz on the LMS.
+   - Close with a forward-looking **Coming up next** teaser for the next module and a warm academic sign-off.
+
+STRICT CONSTRAINTS:
+- Write natural, unhurried spoken teleprompter paragraphs.
+- Do NOT use numbered sub-headings, bullet lists, tables, or production/camera cues.
+"""
+    return call_gemini_with_retry(client=client, prompt=prompt, model_name=model_name)
+
+
+# ------------------------------------------------------------------------------
+# INSTITUTIONAL .DOCX BUILDER (PLAIN TEXT, RUNNING HEADER/FOOTER, PAGE BREAKS)
+# ------------------------------------------------------------------------------
+def set_cell_border_plain(cell):
+    """Ensure clean, unshaded, standard black hairline border for metadata grid only."""
+    tcPr = cell._tc.get_or_add_tcPr()
+    borders = parse_xml(
+        f'<w:tcBorders {nsdecls("w")}>'
+        '<w:top w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '<w:left w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        '<w:right w:val="single" w:sz="4" w:space="0" w:color="000000"/>'
+        "</w:tcBorders>"
+    )
+    tcPr.append(borders)
+
+
+def add_page_number_to_run(run):
+    fldChar1 = parse_xml(r'<w:fldChar %s w:fldCharType="begin"/>' % nsdecls("w"))
+    instrText = parse_xml(
+        r'<w:instrText %s xml:space="preserve"> PAGE </w:instrText>' % nsdecls("w")
+    )
+    fldChar2 = parse_xml(r'<w:fldChar %s w:fldCharType="separate"/>' % nsdecls("w"))
+    fldChar3 = parse_xml(r'<w:fldChar %s w:fldCharType="end"/>' % nsdecls("w"))
+    run._r.append(fldChar1)
+    run._r.append(instrText)
+    run._r.append(fldChar2)
+    run._r.append(fldChar3)
+
+
+def add_formatted_paragraph(doc: Document, text: str, space_after: float = 8.0):
+    """Render plain paragraph preserving **bold** inline cues without color or boxes."""
+    p = doc.add_paragraph()
+    p.paragraph_format.space_after = Pt(space_after)
+    p.paragraph_format.line_spacing = 1.15
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+
+    tokens = re.split(r"(\*\*.*?\*\*)", text)
+    for tok in tokens:
+        if not tok:
+            continue
+        if tok.startswith("**") and tok.endswith("**") and len(tok) > 4:
+            r = p.add_run(tok[2:-2])
+            r.bold = True
+            r.font.name = "Times New Roman"
+            r.font.size = Pt(12)
+        else:
+            r = p.add_run(tok)
+            r.font.name = "Times New Roman"
+            r.font.size = Pt(12)
+    return p
+
+
+def build_institutional_script_docx(
+    course_title: str,
+    unit_num: int,
+    unit_title: str,
+    script_meta: Dict[str, Any],
+    tp_text: str,
+    sr_text: str,
+) -> bytes:
+    """
+    Strictly compliant UGC-DEB / SWAYAM .docx:
+    - Plain text layout (Times New Roman 12pt)
+    - Running header & footer with page numbers
+    - Page breaks between modules (Metadata -> TP -> SR)
+    - Zero color-coded boxes or shaded tables
+    """
+    doc = Document()
+
+    for section in doc.sections:
+        section.top_margin = Inches(1.0)
+        section.bottom_margin = Inches(1.0)
+        section.left_margin = Inches(1.0)
+        section.right_margin = Inches(1.0)
+
+        # Running Header
+        header = section.header
+        hp = header.paragraphs[0]
+        hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        hrun = hp.add_run(
+            f"{course_title} | Unit {unit_num} | Script {script_meta.get('script_number')}"
+        )
+        hrun.font.name = "Times New Roman"
+        hrun.font.size = Pt(9)
+
+        # Running Footer
+        footer = section.footer
+        fp = footer.paragraphs[0]
+        fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        frun1 = fp.add_run("UGC-DEB / SWAYAM Quadrant-1 Video Script   |   Page ")
+        frun1.font.name = "Times New Roman"
+        frun1.font.size = Pt(9)
+        add_page_number_to_run(frun1)
+
+    # Normal style defaults
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Times New Roman"
+    normal_style.font.size = Pt(12)
+
+    # Title Block (Plain text, bold)
+    title_p = doc.add_paragraph()
+    title_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    title_p.paragraph_format.space_after = Pt(12)
+    tr = title_p.add_run("SWAYAM / UGC-DEB QUADRANT-1 VIDEO LECTURE SCRIPT")
+    tr.bold = True
+    tr.font.name = "Times New Roman"
+    tr.font.size = Pt(14)
+
+    # Plain unshaded metadata table
+    meta_rows = [
+        ("Course Title", course_title),
+        ("Unit Number & Title", f"Unit {unit_num}: {unit_title}"),
+        (
+            "Script Number & Title",
+            f"Script {script_meta.get('script_number')}: {script_meta.get('script_title')}",
+        ),
+        ("Topics Covered", ", ".join(script_meta.get("covered_topics", []))),
+        ("Learning Objectives", "; ".join(script_meta.get("learning_objectives", []))),
+        ("Target Duration", "TP: 20–30 Minutes | SR (Intro + Outro): 4 Minutes"),
+    ]
+    tbl = doc.add_table(rows=len(meta_rows), cols=2)
+    for idx, (k, v) in enumerate(meta_rows):
+        row = tbl.rows[idx]
+        c0, c1 = row.cells[0], row.cells[1]
+        c0.width = Inches(2.2)
+        c1.width = Inches(4.3)
+        set_cell_border_plain(c0)
+        set_cell_border_plain(c1)
+
+        p0 = c0.paragraphs[0]
+        p0.paragraph_format.space_after = Pt(3)
+        r0 = p0.add_run(k)
+        r0.bold = True
+        r0.font.name = "Times New Roman"
+        r0.font.size = Pt(11)
+
+        p1 = c1.paragraphs[0]
+        p1.paragraph_format.space_after = Pt(3)
+        r1 = p1.add_run(str(v))
+        r1.font.name = "Times New Roman"
+        r1.font.size = Pt(11)
+
+    # Page Break before Module 1: TP Script
+    doc.add_page_break()
+
+    tp_hdr = doc.add_paragraph()
+    tp_hdr.paragraph_format.space_after = Pt(10)
+    tpr = tp_hdr.add_run("PART A: TELEPROMPTER LECTURE SCRIPT (TP)")
+    tpr.bold = True
+    tpr.font.name = "Times New Roman"
+    tpr.font.size = Pt(13)
+
+    for para in tp_text.splitlines():
+        clean_p = para.strip()
+        if not clean_p:
+            continue
+        # Strip accidental markdown heading hashes if model emitted any
+        clean_p = re.sub(r"^#+\s*", "", clean_p)
+        add_formatted_paragraph(doc, clean_p, space_after=8.0)
+
+    # Page Break before Module 2: SR Script
+    doc.add_page_break()
+
+    sr_hdr = doc.add_paragraph()
+    sr_hdr.paragraph_format.space_after = Pt(10)
+    srr = sr_hdr.add_run("PART B: STUDIO RECORDING SCRIPT — INTRO & OUTRO (SR)")
+    srr.bold = True
+    srr.font.name = "Times New Roman"
+    srr.font.size = Pt(13)
+
+    for para in sr_text.splitlines():
+        clean_p = para.strip()
+        if not clean_p:
+            continue
+        clean_p = re.sub(r"^#+\s*", "", clean_p)
+        add_formatted_paragraph(doc, clean_p, space_after=8.0)
+
+    out_buf = io.BytesIO()
+    doc.save(out_buf)
+    return out_buf.getvalue()
+
+
+# ------------------------------------------------------------------------------
+# STREAMLIT UI WORKFLOW (STEPS 1 -> 2 -> 3)
+# ------------------------------------------------------------------------------
+def render_script_maker_ui(
+    credentials,
+    gemini_api_key: str,
+    model_name: str = DEFAULT_MODEL,
+):
+    st.subheader("Phase-1A: UGC-DEB / SWAYAM Video Script Maker (v3.20)")
+    st.caption(
+        "Parses syllabus/structure from Master Tracker Sheet, generates TP (20–30 min) + "
+        "SR (Intro/Outro) .docx scripts, uploads to Google Drive, and syncs Video Script Link."
+    )
+
+    if not credentials:
+        st.warning("Connect Google Drive / Sheets credentials first.")
+        return
+    if not gemini_api_key:
+        st.warning("Provide a valid Gemini API key in the sidebar.")
+        return
+
+    drive_svc, sheets_svc = get_google_services(credentials)
+    client = genai.Client(api_key=gemini_api_key)
+
+    with st.expander("1. Master Tracker & Credit Structure Configuration", expanded=True):
+        c1, c2 = st.columns(2)
+        with c1:
+            sheet_url = st.text_input(
+                "Master Tracker Google Sheet URL / ID",
+                key="sm_sheet_url",
+                placeholder="https://docs.google.com/spreadsheets/d/...",
+            )
+            sheet_tab = st.text_input(
+                "Worksheet Tab Name",
+                value="Sheet1",
+                key="sm_sheet_tab",
+            )
+            root_drive_folder = st.text_input(
+                "Target Root Google Drive Folder URL / ID",
+                key="sm_drive_folder",
+                placeholder="https://drive.google.com/drive/folders/...",
+            )
+        with c2:
+            units_per_subject = st.number_input(
+                "Units per Subject", min_value=1, max_value=20, value=4, key="sm_units"
+            )
+            topics_per_unit = st.number_input(
+                "Topics per Unit", min_value=1, max_value=15, value=4, key="sm_topics"
+            )
+            scripts_per_unit = st.number_input(
+                "Scripts per Unit", min_value=1, max_value=10, value=2, key="sm_scripts"
+            )
+            overwrite_existing = st.checkbox(
+                "Overwrite rows that already have a Video Script Link",
+                value=False,
+                key="sm_overwrite",
+            )
+
+    # STEP 1: Load & Inspect Master Tracker Sheet
+    if st.button("Step 1: Load Master Tracker Sheet", use_container_width=True):
+        sp_id = extract_id_from_url(sheet_url)
+        if not sp_id:
+            st.error("Invalid Google Sheet URL or ID.")
+        else:
+            try:
+                headers, rows = read_sheet_rows(sheets_svc, sp_id, sheet_tab)
+                st.session_state["sm_headers"] = headers
+                st.session_state["sm_rows"] = rows
+                st.session_state["sm_sp_id"] = sp_id
+                st.success(f"Loaded {len(rows)} rows with columns: {', '.join(headers)}")
+            except HttpError as err:
+                st.error(f"Google Sheets API error: {err}")
+
+    headers: List[str] = st.session_state.get("sm_headers", [])
+    rows: List[List[str]] = st.session_state.get("sm_rows", [])
+    sp_id: str = st.session_state.get("sm_sp_id", "")
+
+    if not headers or not rows:
+        return
+
+    # Column mapping
+    col_map1, col_map2, col_map3 = st.columns(3)
+    with col_map1:
+        course_col = st.selectbox("Course / Subject Column", options=headers, index=0)
+    with col_map2:
+        default_syl_idx = min(1, len(headers) - 1)
+        syllabus_col = st.selectbox(
+            "Syllabus / Structure Link Column", options=headers, index=default_syl_idx
+        )
+    with col_map3:
+        out_col_name = st.text_input(
+            "Output Column Header", value="Video Script Link", key="sm_out_col"
+        )
+
+    row_options = [
+        f"Row {i + 2}: {r[headers.index(course_col)] if len(r) > headers.index(course_col) else 'Untitled'}"
+        for i, r in enumerate(rows)
+    ]
+    selected_labels = st.multiselect(
+        "Select Rows to Process",
+        options=row_options,
+        default=row_options[:1],
+        key="sm_selected_rows",
+    )
+
+    # STEP 2: Parse Syllabus & Preview Dynamic Script Plan
+    if st.button("Step 2: Parse Syllabus & Preview Unit/Script Plan", use_container_width=True):
+        plans: Dict[int, Dict[str, Any]] = {}
+        progress = st.progress(0.0)
+        for idx, label in enumerate(selected_labels):
+            row_idx = row_options.index(label)
+            row_vals = rows[row_idx]
+            c_idx = headers.index(course_col)
+            s_idx = headers.index(syllabus_col)
+
+            course_title = row_vals[c_idx].strip() if len(row_vals) > c_idx else f"Course_{row_idx+2}"
+            syl_ref = row_vals[s_idx].strip() if len(row_vals) > s_idx else ""
+
+            if not syl_ref:
+                st.warning(f"Row {row_idx + 2} ({course_title}) has an empty syllabus cell; skipping.")
+                continue
+
+            with st.spinner(f"Fetching & structuring syllabus for {course_title}..."):
+                syl_text = fetch_drive_text_or_docx(drive_svc, syl_ref)
+                plan = parse_syllabus_structure(
+                    client=client,
+                    course_title=course_title,
+                    syllabus_text=syl_text,
+                    units_per_subject=int(units_per_subject),
+                    topics_per_unit=int(topics_per_unit),
+                    scripts_per_unit=int(scripts_per_unit),
+                    model_name=model_name,
+                )
+                plans[row_idx] = {
+                    "course_title": course_title,
+                    "syllabus_text": syl_text,
+                    "plan": plan,
+                }
+            progress.progress((idx + 1) / max(1, len(selected_labels)))
+
+        st.session_state["sm_plans"] = plans
+        if plans:
+            st.success(f"Parsed structure for {len(plans)} subject(s).")
+
+    plans: Dict[int, Dict[str, Any]] = st.session_state.get("sm_plans", {})
+    if plans:
+        for r_idx, item in plans.items():
+            with st.expander(f"Preview Plan — Row {r_idx + 2}: {item['course_title']}", expanded=False):
+                st.json(item["plan"])
+
+    # STEP 3: Generate TP + SR .docx, Upload to Drive, Sync Sheet Link
+    if st.button(
+        "Step 3: Generate Video Scripts (.docx), Upload to Drive & Update Sheet",
+        type="primary",
+        use_container_width=True,
+    ):
+        folder_id = extract_id_from_url(root_drive_folder)
+        if not folder_id:
+            st.error("Provide a valid Target Root Google Drive Folder URL or ID.")
+            return
+        if not plans:
+            st.error("Run Step 2 first to parse syllabus structures.")
+            return
+
+        out_col_idx, updated_headers = ensure_output_column(
+            sheets_svc, sp_id, sheet_tab, headers, out_col_name
+        )
+        st.session_state["sm_headers"] = updated_headers
+
+        for r_idx, item in plans.items():
+            row_vals = rows[r_idx]
+            existing_link = (
+                row_vals[out_col_idx].strip() if len(row_vals) > out_col_idx else ""
+            )
+            if existing_link and not overwrite_existing:
+                st.info(
+                    f"Skipping Row {r_idx + 2} ({item['course_title']}) — already has link: {existing_link}"
+                )
+                continue
+
+            course_title = item["course_title"]
+            syl_text = item["syllabus_text"]
+            units = item["plan"].get("units", [])
+
+            safe_course_folder = re.sub(r'[\\/*?:"<>|]', "_", course_title)[:80]
+            course_folder_id = get_or_create_subfolder(
+                drive_svc, folder_id, f"{safe_course_folder} - Video Scripts"
+            )
+            course_folder_link = f"https://drive.google.com/drive/folders/{course_folder_id}"
+
+            total_scripts = sum(len(u.get("scripts", [])) for u in units)
+            done_scripts = 0
+            prog_bar = st.progress(0.0)
+            status_box = st.empty()
+
+            for u in units:
+                u_num = u.get("unit_number", 1)
+                u_title = u.get("unit_title", f"Unit {u_num}")
+                for sc in u.get("scripts", []):
+                    s_num = sc.get("script_number", 1)
+                    s_title = sc.get("script_title", f"Script {s_num}")
+                    status_box.info(
+                        f"[{course_title}] Generating Unit {u_num} / Script {s_num}: {s_title}..."
+                    )
+
+                    tp_text = generate_tp_script(
+                        client=client,
+                        course_title=course_title,
+                        unit_num=u_num,
+                        unit_title=u_title,
+                        script_meta=sc,
+                        syllabus_excerpt=syl_text,
+                        model_name=model_name,
+                    )
+                    sr_text = generate_sr_script(
+                        client=client,
+                        course_title=course_title,
+                        unit_num=u_num,
+                        unit_title=u_title,
+                        script_meta=sc,
+                        tp_text=tp_text,
+                        model_name=model_name,
+                    )
+
+                    docx_bytes = build_institutional_script_docx(
+                        course_title=course_title,
+                        unit_num=u_num,
+                        unit_title=u_title,
+                        script_meta=sc,
+                        tp_text=tp_text,
+                        sr_text=sr_text,
+                    )
+
+                    clean_s_title = re.sub(r'[\\/*?:"<>|]', "_", s_title)[:60]
+                    filename = f"U{u_num:02d}_S{s_num:02d}_{clean_s_title}.docx"
+                    upload_docx_to_drive(
+                        drive_svc, course_folder_id, filename, docx_bytes
+                    )
+
+                    done_scripts += 1
+                    prog_bar.progress(done_scripts / max(1, total_scripts))
+
+            write_sheet_cell(
+                sheets_svc,
+                sp_id,
+                sheet_tab,
+                row_number_1based=r_idx + 2,
+                col_idx_0based=out_col_idx,
+                value=course_folder_link,
+            )
+            status_box.success(
+                f"Completed {done_scripts} scripts for '{course_title}' -> {course_folder_link}"
+            )
+
+
+if __name__ == "__main__":
+    st.set_page_config(page_title="SLM Phase-1A Video Script Maker", layout="wide")
+    st.title("SLM Automation Pipeline — Phase-1A Video Script Maker (v3.20)")
+    api_key = st.sidebar.text_input("Gemini API Key", type="password")
+    model_choice = st.sidebar.selectbox(
+        "Gemini Model",
+        options=["gemini-3-flash-preview", "gemini-2.5-flash"],
+        index=0,
+    )
+    st.sidebar.info(
+        "Import `render_script_maker_ui` inside `layer5_app.py` to pass active Google OAuth/Service Account credentials, or configure `st.secrets`."
+    )
