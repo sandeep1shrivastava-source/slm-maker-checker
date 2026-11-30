@@ -361,6 +361,9 @@ with tab_batch:
                                             import time as _t; _t.sleep(3.0)
                                             pl = call_layer5_llm(pr, ai_provider, api_keys, fb)
                                             pl = {'prose_rewrites': pl} if isinstance(pl, list) else (pl if isinstance(pl, dict) else {})
+                                            if not any(pl.get(k) for k in ("prose_rewrites", "cyp_questions", "glossary_terms")):
+                                                st.warning(f"Row {s_row} ({topic}): LLM returned empty remediation JSON (likely free-tier quota/truncation); applying Layer-4 structured remediation fallback.")
+                                                pl = fb
                                             final_bytes, ext_out, mime_t = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
                                             out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}{ext_out}"
                                             st_lbl = f"Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"

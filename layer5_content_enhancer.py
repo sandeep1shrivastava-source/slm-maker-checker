@@ -476,9 +476,12 @@ def build_updated_manuscript_bytes(raw_bytes: bytes, filename: str, title: str, 
         orig = str(rw.get("original_excerpt", "")).strip()
         rev = str(rw.get("revised_text", "")).strip()
         if len(orig) >= 12 and rev:
+            orig_norm = " ".join(orig.split())
             for p in doc.paragraphs:
                 if orig in p.text:
                     p.text = p.text.replace(orig, rev)
+                elif len(orig_norm) >= 20 and orig_norm[:60] in " ".join(p.text.split()):
+                    p.text = rev
 
     doc.add_page_break()
     doc.add_heading(f"Layer-5 Remediated Enhancements & Audit Log - {title}", level=1)
