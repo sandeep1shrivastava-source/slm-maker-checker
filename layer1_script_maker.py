@@ -674,7 +674,7 @@ def parse_tutorial_dev_plan(
         u_val = r[u_idx].strip() if len(r) > u_idx else ""
         t_val = r[t_idx].strip() if len(r) > t_idx else ""
         s_val = r[s_idx].strip() if len(r) > s_idx else ""
-        v_val = r[v_idx].strip() if v-idx >= 0 and len(r) > v_idx else ""
+        v_val = r[v_idx].strip() if v_idx >= 0 and len(r) > v_idx else ""
         sc_val = r[sc_idx].strip() if sc_idx >= 0 and len(r) > sc_idx else ""
         f_val = r[f_idx].strip() if f_idx >= 0 and len(r) > f_idx else ""
 
