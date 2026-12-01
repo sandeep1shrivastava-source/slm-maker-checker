@@ -1055,7 +1055,7 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                                 section_title=sec["section_title"],
                                 subtopics=sec["subtopics"],
                                 prior_protagonists=protagonists,
-                                next_section_title=secs[s_idx + 1]["section_title"] if (s_idx + 1) < len(secs) else "",
+                                next_section_title=next((x["section_title"] for x in secs if x["video_num"] == sec["video_num"] + 1), ""),
                                 model_name=model_name,
                             )
                             m_p = re.search(
