@@ -705,7 +705,7 @@ MANDATORY SETTING FOR THIS VIDEO: {assigned_city} — {assigned_sector} sector (
 PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REUSE ANY FIRST NAME, SURNAME, COMPANY, OR CITY): {used_str}
 
 MANDATORY STRUCTURE & STYLE RULES:
-1. OPENING & STORY ANCHOR: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), introduce a realistic Indian HR/business protagonist (distinct Indian full name, role, realistic company name, located in {assigned_city} in the {assigned_sector} sector) facing a concrete operational dilemma tied directly to {section_title}.
+1. OPENING & STORY ANCHOR: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), and in your second or third sentence explicitly set the story in {assigned_city} in the {assigned_sector} sector. Introduce a realistic Indian HR/business protagonist (distinct Indian full name, role, realistic company name in {assigned_city}) facing a concrete operational dilemma tied directly to {section_title}. NEVER use Coimbatore, Pune, or Bhubaneswar unless explicitly specified in MANDATORY SETTING FOR THIS VIDEO.
 2. SEQUENTIAL COVERAGE: Teach ALL sub-topics ({sub_str}) thoroughly in sequence (target 2,600–3,200 words of rich spoken essay prose, 20–25 minutes). Weave the protagonist's dilemma throughout every concept rather than dropping the story after the intro.
 3. ZERO NUMBERED SUB-HEADINGS OR MARKDOWN SYMBOLS: Do NOT output headings, bullet lists, or single-asterisk italics like *what* or *how* inside the spoken script. Write pure, clean spoken paragraphs.
 4. MANDATORY BOLD INLINE CUES: Include bold inline cues naturally at the start of transition paragraphs:
@@ -1185,8 +1185,9 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                                 tp_text[:1800],
                             )
                             p_name = m_p.group(1).strip() if m_p else f"Protagonist of Video {sec['video_num']}"
-                            slot_city = CITY_SECTOR_SLOTS[(sec["video_num"] - 1) % len(CITY_SECTOR_SLOTS)][0]
-                            protagonists.append(f"Video {sec['video_num']} ({sec['section_title']}): {p_name} in {slot_city}")
+                            m_city = re.search(r"\b(?:in|of|at|from|based in|headquartered in)\s+([A-Z][a-z]+(?:,\s*[A-Z][a-z]+)?)", tp_text[:1800])
+                            actual_city = m_city.group(1).strip() if m_city else CITY_SECTOR_SLOTS[(sec["video_num"] - 1) % len(CITY_SECTOR_SLOTS)][0]
+                            protagonists.append(f"Video {sec['video_num']} ({sec['section_title']}): {p_name} ({actual_city})")
                             video_blocks.append({
                                 "video_num": sec["video_num"],
                                 "section_title": sec["section_title"],
