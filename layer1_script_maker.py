@@ -398,6 +398,7 @@ def generate_tp_script(
     script_meta: Dict[str, Any],
     syllabus_excerpt: str,
     model_name: str,
+    next_section_title: str = "",
 ) -> str:
     prompt = f"""
 You are a senior Indian university professor recording a SWAYAM / UGC-DEB Quadrant-1 e-Tutorial video lecture.
@@ -691,7 +692,7 @@ def generate_ehcb_unit_video_tp(
         f"DO NOT include 'Coming up next —'. Instead, after 'In short —', write a warm, thorough closing synthesis of all 5 sections of Unit {unit_num} "
         f"AND explicitly callback by full name and city to EVERY protagonist from this unit: {used_str}, plus today's protagonist in {assigned_city}."
         if is_last else
-        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline **Coming up next —** previewing Video {video_num + 1}."
+        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline **Coming up next —** previewing Video {video_num + 1} ({next_section_title}). Use ONLY that exact section title."
     )
 
     prompt = f"""You are a senior Indian MBA professor recording a SWAYAM / UGC-DEB Teleprompter (TP) video lecture.
@@ -705,7 +706,7 @@ MANDATORY SETTING FOR THIS VIDEO: {assigned_city} — {assigned_sector} sector (
 PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REUSE ANY FIRST NAME, SURNAME, COMPANY, OR CITY): {used_str}
 
 MANDATORY STRUCTURE & STYLE RULES:
-1. OPENING & STORY ANCHOR: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), and in your second or third sentence explicitly set the story in {assigned_city} in the {assigned_sector} sector. Introduce a realistic Indian HR/business protagonist (distinct Indian full name, role, realistic company name in {assigned_city}) facing a concrete operational dilemma tied directly to {section_title}. NEVER use Coimbatore, Pune, or Bhubaneswar unless explicitly specified in MANDATORY SETTING FOR THIS VIDEO.
+1. OPENING & STORY ANCHOR: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), and in your second or third sentence explicitly set the story in {assigned_city} in the {assigned_sector} sector. Introduce a realistic Indian HR/business protagonist (distinct Indian full name, role, realistic company name in {assigned_city}) facing a concrete operational dilemma tied directly to {section_title}. NEVER use Coimbatore, Pune, Bhubaneswar, or Rajkot unless explicitly specified in MANDATORY SETTING FOR THIS VIDEO, and NEVER name any company starting with 'Apex' or 'Kovai'.
 2. SEQUENTIAL COVERAGE: Teach ALL sub-topics ({sub_str}) thoroughly in sequence (target 2,600–3,200 words of rich spoken essay prose, 20–25 minutes). Weave the protagonist's dilemma throughout every concept rather than dropping the story after the intro.
 3. ZERO NUMBERED SUB-HEADINGS OR MARKDOWN SYMBOLS: Do NOT output headings, bullet lists, or single-asterisk italics like *what* or *how* inside the spoken script. Write pure, clean spoken paragraphs.
 4. MANDATORY BOLD INLINE CUES: Include bold inline cues naturally at the start of transition paragraphs:
@@ -830,130 +831,6 @@ def build_consolidated_unit_docx(
 
 
 NON_VIDEO_MARKERS = ("introductory caselet", "summary", "key terms", "descriptive questions", "references", "case study")
-
-
-def generate_ehcb_unit_video_tp(
-    client: genai.Client,
-    course_title: str,
-    semester_label: str,
-    unit_num: int,
-    unit_title: str,
-    video_num: int,
-    total_videos: int,
-    section_title: str,
-    subtopics: List[str],
-    prior_protagonists: List[str],
-    model_name: str,
-) -> str:
-    sub_str = " · ".join(subtopics) if subtopics else section_title
-    is_last = (video_num % total_videos == 0) if total_videos > 0 else False
-    used_str = ", ".join(prior_protagonists) if prior_protagonists else "None yet"
-    closing_rule = (
-        f"6. FINAL UNIT SYNTHESIS: Because this is the final video of {unit_title} ({total_videos} videos total), "
-        f"include a comprehensive wrap-up connecting all sections of Unit {unit_num} AND callback to every protagonist met across the unit ({used_str}, plus today's protagonist)."
-        if is_last else
-        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline 'Coming up next —' previewing Video {video_num + 1}."
-    )
-    prompt = f"""You are a senior Indian MBA professor recording a SWAYAM / UGC-DEB Teleprompter (TP) video lecture.
-Write Video {video_num} ({total_videos} videos in this unit) for a complete Unit lecture bundle matching exact broadcast prose standards.
-
-COURSE: {course_title} ({semester_label})
-UNIT: {unit_title}
-VIDEO HEADER: Video {video_num} — Section {section_title}
-SUB-TOPICS: {sub_str}
-PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REPEAT NAMES/CITIES): {used_str}
-
-MANDATORY STRUCTURE & STYLE RULES:
-1. OPENING: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), introduce a fresh, realistic Indian business protagonist (full Indian name, specific role, specific company, and specific Indian city such as Bhubaneswar, Dehradun, Guwahati, Rajkot, Thrissur, Pune, Indore, Coimbatore, etc.) facing a concrete operational dilemma tied directly to {section_title}.
-2. SEQUENTIAL COVERAGE: Teach ALL sub-topics ({sub_str}) thoroughly in sequence (target 2,600–3,200 words of rich spoken essay prose, 20–25 minutes). Weave the protagonist's dilemma throughout every concept rather than dropping the story after the intro.
-3. ZERO NUMBERED SUB-HEADINGS IN PROSE: Do NOT output headings like '1.1.1 Meaning...' or bullet lists inside the spoken script. Use smooth conversational transitions.
-4. MANDATORY BOLD INLINE CUES: Include bold inline cues naturally at the start of transition paragraphs:
-   - **Pause and ask —** (at least 2 reflective learner questions)
-   - **Quick consolidation —** (mid-video recap)
-   - **In short —** (end-of-topic synthesis)
-   - **Coming up next —** (bridge to next video — OMIT this cue on the final video of the unit)
-5. DEPTH & NUANCE: Include concrete operational examples, nuances/trade-offs, and practical managerial takeaways.
-{closing_rule}
-
-Output ONLY the spoken Teleprompter paragraphs (no markdown headers, no stage directions in brackets, no bullet points)."""
-    return call_gemini_with_retry(client=client, prompt=prompt, model_name=model_name)
-
-
-def build_consolidated_unit_docx(
-    course_title: str,
-    semester_label: str,
-    unit_title: str,
-    video_blocks: List[Dict[str, Any]],
-    faculty_name: str = "[Faculty Name]",
-    institution_name: str = "[Institution Name]",
-) -> bytes:
-    doc = Document()
-    for sec in doc.sections:
-        sec.top_margin = Inches(0.85)
-        sec.bottom_margin = Inches(0.85)
-        sec.left_margin = Inches(0.95)
-        sec.right_margin = Inches(0.95)
-    normal_style = doc.styles["Normal"]
-    normal_style.font.name = "Calibri"
-    normal_style.font.size = Pt(11)
-
-    def add_line(text: str, bold: bool = False, size: float = 11, space_after: float = 4):
-        p = doc.add_paragraph()
-        p.paragraph_format.space_after = Pt(space_after)
-        r = p.add_run(text)
-        r.bold = bold
-        r.font.name = "Calibri"
-        r.font.size = Pt(size)
-        return p
-
-    first_v = video_blocks[0]["video_num"] if video_blocks else 1
-    last_v = video_blocks[-1]["video_num"] if video_blocks else len(video_blocks)
-    add_line(course_title, bold=True, size=14, space_after=2)
-    add_line(semester_label, bold=False, size=11, space_after=8)
-    add_line(unit_title, bold=True, size=13, space_after=6)
-    add_line(f"Video Lecture Scripts — Videos {first_v} to {last_v}", bold=True, size=11, space_after=2)
-    add_line("Format: Teleprompter (TP)", bold=False, size=10, space_after=6)
-    add_line(f"Faculty: {faculty_name}", bold=False, size=10, space_after=2)
-    add_line(f"Institution: {institution_name}", bold=False, size=10, space_after=12)
-
-    cues = (
-        "Pause and ask —",
-        "Quick consolidation —",
-        "In short —",
-        "Coming up next —",
-        "Pause and ask -",
-        "Quick consolidation -",
-        "In short -",
-        "Coming up next -",
-    )
-    for vb in video_blocks:
-        add_line(f"Video {vb['video_num']} — Section {vb['section_title']}", bold=True, size=12, space_after=2)
-        sub_line = " · ".join(vb.get("subtopics", []))
-        add_line(f"Sub-topics: {sub_line}  |  Format: TP  |  Target duration: 20–25 minutes", bold=False, size=9.5, space_after=8)
-        for raw_para in vb["tp_text"].splitlines():
-            txt = raw_para.strip()
-            if not txt:
-                continue
-            clean_txt = txt.replace("**", "").replace("*", "")
-            p = doc.add_paragraph()
-            p.paragraph_format.space_after = Pt(6)
-            p.paragraph_format.line_spacing = 1.15
-            matched_cue = next((c for c in cues if clean_txt.startswith(c)), None)
-            if matched_cue:
-                r1 = p.add_run(matched_cue)
-                r1.bold = True
-                r1.font.name = "Calibri"
-                r1.font.size = Pt(11)
-                r2 = p.add_run(clean_txt[len(matched_cue):])
-                r2.font.name = "Calibri"
-                r2.font.size = Pt(11)
-            else:
-                r = p.add_run(clean_txt)
-                r.font.name = "Calibri"
-                r.font.size = Pt(11)
-    buf = io.BytesIO()
-    doc.save(buf)
-    return buf.getvalue()
 
 
 def parse_tutorial_dev_plan(
@@ -1178,6 +1055,7 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                                 section_title=sec["section_title"],
                                 subtopics=sec["subtopics"],
                                 prior_protagonists=protagonists,
+                                next_section_title=secs[s_idx + 1]["section_title"] if (s_idx + 1) < len(secs) else "",
                                 model_name=model_name,
                             )
                             m_p = re.search(
