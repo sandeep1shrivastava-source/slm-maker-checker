@@ -711,7 +711,7 @@ def parse_tutorial_dev_plan(
                 "section_title": t_val,
                 "subtopics": [],
             }
-            cur_unit["sections"].appent(cur_sec)
+            cur_unit["sections"].append(cur_sec)
 
         if cur_sec and s_val and "minutes" not in s_val.lower():
             if s_val not in cur_sec["subtopics"]:
