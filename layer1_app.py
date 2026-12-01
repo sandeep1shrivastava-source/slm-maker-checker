@@ -32,7 +32,7 @@ with st.sidebar:
     st.markdown("### Gemini Engine Settings")
     model_choice = st.selectbox(
         "Gemini Model",
-        options=["gemini-3-flash-preview", "gemini-2.5-flash"],
+        options=["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview"],
         index=0,
         key="l1_model_choice",
     )

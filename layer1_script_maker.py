@@ -20,8 +20,8 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 # PHASE-1A: UGC-DEB / SWAYAM VIDEO SCRIPT MAKER (v3.20)
 # ==============================================================================
 
-DEFAULT_MODEL = "gemini-3-flash-preview"
-FALLBACK_MODELS = ["gemini-3-flash-preview", "gemini-2.5-flash"]
+DEFAULT_MODEL = "gemini-2.5-flash"
+FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
@@ -355,12 +355,14 @@ Return ONLY valid JSON with this exact schema:
     {{
       "unit_number": 1,
       "unit_title": "Unit Title",
-      "topics": ["Topic 1", "Topic 2"],
+      "topics": ["1.1 Topic 1", "1.2 Topic 2"],
+      "subtopics_map": {{"1.1 Topic 1": ["1.1.1 Subtopic A", "1.1.2 Subtopic B"]}},
       "scripts": [
         {{
           "script_number": 1,
           "script_title": "Descriptive Script Title",
-          "covered_topics": ["Topic 1", "Topic 2"],
+          "covered_topics": ["1.1 Topic 1"],
+          "covered_subtopics": ["1.1.1 Subtopic A", "1.1.2 Subtopic B"],
           "learning_objectives": ["LO1", "LO2"],
           "indian_case_context": "Specific Indian industry, policy, or real-world example relevant to this script"
         }}
@@ -397,6 +399,7 @@ COURSE: {course_title}
 UNIT {unit_num}: {unit_title}
 SCRIPT {script_meta.get('script_number')}: {script_meta.get('script_title')}
 TOPICS COVERED: {', '.join(script_meta.get('covered_topics', []))}
+SUBTOPICS COVERED (TEACH ALL IN SEQUENCE WITHOUT NUMBERED SUB-HEADINGS IN SPOKEN PROSE): {', '.join(script_meta.get('covered_subtopics', []))}
 LEARNING OBJECTIVES: {', '.join(script_meta.get('learning_objectives', []))}
 SUGGESTED INDIAN CONTEXT HOOK: {script_meta.get('indian_case_context', '')}
 
@@ -434,6 +437,7 @@ COURSE: {course_title}
 UNIT {unit_num}: {unit_title}
 SCRIPT {script_meta.get('script_number')}: {script_meta.get('script_title')}
 TOPICS COVERED: {', '.join(script_meta.get('covered_topics', []))}
+SUBTOPICS COVERED (TEACH ALL IN SEQUENCE WITHOUT NUMBERED SUB-HEADINGS IN SPOKEN PROSE): {', '.join(script_meta.get('covered_subtopics', []))}
 
 MAIN LECTURE SUMMARY CONTEXT:
 {tp_text[:6000]}
@@ -652,7 +656,7 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
     if not gemini_api_key:
         st.warning("GEMINI_API_KEY is missing.")
         return
-    client = genai.Client(api_key=gemini_api_key)
+    client = genai.Client(api_key=gemini_api_key, http_options={"api_version": "v1beta"})
 
     with st.expander("1. Master Tracker & Credit Structure Configuration", expanded=True):
         c1, c2 = st.columns(2)
