@@ -753,16 +753,23 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                 continue
 
             with st.spinner(f"Fetching & structuring syllabus for {course_title}..."):
-                syl_text = fetch_drive_text_or_docx(drive_svc, syl_ref)
-                plan = parse_syllabus_structure(
-                    client=client,
-                    course_title=course_title,
-                    syllabus_text=syl_text,
-                    units_per_subject=int(units_per_subject),
-                    topics_per_unit=int(topics_per_unit),
-                    scripts_per_unit=int(scripts_per_unit),
-                    model_name=model_name,
-                )
+                try:
+                    syl_text = fetch_drive_text_or_docx(drive_svc, syl_ref)
+                    if not (syl_text or "").strip():
+                        st.error(f"Row {row_idx + 2} ({course_title}): Syllabus file is empty or unreadable (check Drive permissions / scanned PDF).")
+                        continue
+                    plan = parse_syllabus_structure(
+                        client=client,
+                        course_title=course_title,
+                        syllabus_text=syl_text,
+                        units_per_subject=int(units_per_subject),
+                        topics_per_unit=int(topics_per_unit),
+                        scripts_per_unit=int(scripts_per_unit),
+                        model_name=model_name,
+                    )
+                except Exception as exc:
+                    st.error(f"Row {row_idx + 2} ({course_title}) failed: {type(exc).__name__}: {exc}")
+                    continue
                 plans[row_idx] = {
                     "course_title": course_title,
                     "syllabus_text": syl_text,
