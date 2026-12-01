@@ -648,6 +648,75 @@ def build_institutional_script_docx(
     return out_buf.getvalue()
 
 
+
+def parse_tutorial_dev_plan(
+    headers: List[str],
+    rows: List[List[str]],
+    unit_col: str,
+    topic_col: str,
+    subtopic_col: str,
+    video_no_col: str,
+    script_name_col: str,
+    faculty_col: str,
+) -> List[Dict[str, Any]]:
+    u_idx = headers.index(unit_col)
+    t_idx = headers.index(topic_col)
+    s_idx = headers.index(subtopic_col)
+    v_idx = headers.index(video_no_col) if video_no_col in headers else -1
+    sc_idx = headers.index(script_name_col) if script_name_col in headers else -1
+    f_idx = headers.index(faculty_col) if faculty_col in headers else -1
+
+    units_list: List[Dict[str, Any]] = []
+    cur_unit: Optional[Dict[str, Any]] = None
+    cur_sec: Optional[Dict[str, Any]] = None
+
+    for r_idx, r in enumerate(rows):
+        u_val = r[u_idx].strip() if len(r) > u_idx else ""
+        t_val = r[t_idx].strip() if len(r) > t_idx else ""
+        s_val = r[s_idx].strip() if len(r) > s_idx else ""
+        v_val = r[v_idx].strip() if v-idx >= 0 and len(r) > v_idx else ""
+        sc_val = r[sc_idx].strip() if sc_idx >= 0 and len(r) > sc_idx else ""
+        f_val = r[f_idx].strip() if f_idx >= 0 and len(r) > f_idx else ""
+
+        if u_val and not u_val.isdigit():
+            cur_unit = {
+                "unit_number": len(units_list) + 1,
+                "unit_title": u_val,
+                "sheet_row_idx": r_idx,
+                "script_name": sc_val or f"Unit {len(units_list) + 1}_EHCB",
+                "faculty_name": f_val if (f_val and f_val != "0") else "[Faculty Name]",
+                "sections": [],
+            }
+            units_list.append(cur_unit)
+            cur_sec = None
+
+        if not cur_unit:
+            continue
+
+        if t_val and not t_val.isdigit():
+            low_t = t_val.lower()
+            if any(m in low_t for m in NON_VIDEO_MARKERS):
+                cur_sec = None
+                continue
+            v_num = len(cur_unit["sections"]) + 1
+            if v_val:
+                try:
+                    v_num = int(float(v_val))
+                except ValueError:
+                    pass
+            cur_sec = {
+                "video_num": v_num,
+                "section_title": t_val,
+                "subtopics": [],
+            }
+            cur_unit["sections"].appent(cur_sec)
+
+        if cur_sec and s_val and "minutes" not in s_val.lower():
+            if s_val not in cur_sec["subtopics"]:
+                cur_sec["subtopics"].append(s_val)
+
+    return [u for u in units_list if u["sections"]]
+
 # ------------------------------------------------------------------------------
 # STREAMLIT UI WORKFLOW (STEPS 1 -> 2 -> 3)
 # ------------------------------------------------------------------------------
@@ -663,6 +732,7 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
         return
     client = genai.Client(api_key=gemini_api_key, http_options={"api_version": "v1beta"})
 
+    build_mode = st.radio("Generation Mode", ["Tutorial Development Plan Mode (Complete Unit .docx — EHCB Spec)", "Course Syllabus Doc Mode (Individual Scripts per Row)"], horizontal=True, key="sm_build_mode")
     with st.expander("1. Master Tracker & Credit Structure Configuration", expanded=True):
         c1, c2 = st.columns(2)
         with c1:
@@ -673,7 +743,7 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
             )
             sheet_tab = st.text_input(
                 "Worksheet Tab Name",
-                value="Sheet1",
+                value="Tutorial Development Plan",
                 key="sm_sheet_tab",
             )
             root_drive_folder = st.text_input(
@@ -717,6 +787,110 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
     sp_id: str = st.session_state.get("sm_sp_id", "")
 
     if not headers or not rows:
+        return
+
+    if build_mode.startswith("Tutorial Development Plan"):
+        def def_find(pats):
+            for i, h in enumerate(headers):
+                if any(p in h.lower() for p in pats):
+                    return i
+            return 0
+
+        m1, m2, m3 = st.columns(3)
+        with m1:
+            unit_col = st.selectbox("Unit Name Column", options=headers, index=def_find(["unit name", "module name"]))
+            video_no_col = st.selectbox("Video No. Column", options=headers, index=def_find(["video no"]))
+        with m2:
+            topic_col = st.selectbox("Topic / Section Column", options=headers, index=def_find(["section", "topic"]))
+            script_name_col = st.selectbox("Recording Script / Output Link Column", options=headers, index=def_find(["recording script", "ehcb script", "script"]))
+        with m3:
+            subtopic_col = st.selectbox("Subtopic Name Column", options=headers, index=def_find(["subtopic", "sub-topic"]))
+            faculty_col = st.selectbox("Faculty Name Column", options=headers, index=def_find(["faculty"]))
+
+        c_a1, c_a2, c_a3 = st.columns([2, 1, 1])
+        with c_a1:
+            tdp_course = st.text_input("Course / Subject Title", value="Enterprise HR Capabilities Building", key="tdp_course")
+        with c_a2:
+            tdp_sem = st.text_input("Programme / Semester", value="MBA Semester 2", key="tdp_sem")
+        with c_a3:
+            tdp_inst = st.text_input("Institution", value="[Institution Name]", key="tdp_inst")
+
+        parsed_units = parse_tutorial_dev_plan(headers, rows, unit_col, topic_col, subtopic_col, video_no_col, script_name_col, faculty_col)
+        if not parsed_units:
+            st.warning("No units/chapters detected in the selected columns. Check the worksheet tab and column mapping.")
+            return
+
+        unit_labels = [f"{u['unit_title']} (Sheet Row {u['sheet_row_idx'] + 2} | {len(u['sections'])} Videos | Output: {u['script_name']}.docx)" for u in parsed_units]
+        sel_unit_labels = st.multiselect("Select Unit(s) to Generate Complete Unit Script Bundle (.docx)", options=unit_labels, default=unit_labels[1:2] if len(unit_labels) > 1 else unit_labels)
+
+        for lbl in sel_unit_labels:
+            u_obj = parsed_units[unit_labels.index(lbl)]
+            with st.expander(f"Preview Unit Structure - {u_obj['unit_title']}", expanded=True):
+                st.json(u_obj)
+
+        if st.button("Generate Complete Unit Production Scripts (.docx), Upload to Drive & Write Link in Tutorial Plan", type="primary", use_container_width=True):
+            folder_id = extract_id_from_url(root_drive_folder)
+            if not folder_id:
+                st.error("Provide a valid Target Root Google Drive Folder URL or ID.")
+                return
+            sc_idx = headers.index(script_name_col)
+            for lbl in sel_unit_labels:
+                u_obj = parsed_units[unit_labels.index(lbl)]
+                r_idx = u_obj["sheet_row_idx"]
+                row_vals = rows[r_idx]
+                existing = row_vals[sc_idx].strip() if len(row_vals) > sc_idx else ""
+                if "drive.google.com" in existing and not overwrite_existing:
+                    st.info(f"Skipping {u_obj['unit_title']} - Drive link already exists: {existing}")
+                    continue
+
+                video_blocks: List[Dict[str, Any]] = []
+                protagonists: List[str] = []
+                secs = u_obj["sections"]
+                prog = st.progress(0.0)
+                try:
+                    for v_idx, sec in enumerate(secs):
+                        with st.spinner(f"Generating Video {sec['video_num']} - Section {sec['section_title']}..."):
+                            tp_text = generate_ehcb_unit_video_tp(
+                                client=client,
+                                course_title=tdp_course,
+                                semester_label=tdp_sem,
+                                unit_num=u_obj["unit_number"],
+                                unit_title=u_obj["unit_title"],
+                                video_num=sec["video_num"],
+                                total_videos=len(secs),
+                                section_title=sec["section_title"],
+                                subtopics=sec["subtopics"],
+                                prior_protagonists=protagonists,
+                                model_name=model_name,
+                            )
+                            m_p = re.search(r"(\w+\s+\w+)\s+(?:heads|leads|is|runs|has)", tp_text[:1200])
+                            if m_p:
+                                protagonists.append(m_p.group(1))
+                            video_blocks.append({
+                                "video_num": sec["video_num"],
+                                "section_title": sec["section_title"],
+                                "subtopics": sec["subtopics"],
+                                "tp_text": tp_text,
+                            })
+                        prog.progress((v_idx + 1) / max(1, len(secs)))
+                        if v_idx < len(secs) - 1:
+                            time.sleep(13)
+
+                    raw_fname = re.sub(r'[\/*?:"<>|]', '_', u_obj["script_name"])
+                    filename = raw_fname if raw_fname.lower().endswith(".docx") else f"{raw_fname}.docx"
+                    docx_bytes = build_consolidated_unit_docx(
+                        course_title=tdp_course,
+                        semester_label=tdp_sem,
+                        unit_title=u_obj["unit_title"],
+                        video_blocks=video_blocks,
+                        faculty_name=u_obj["faculty_name"],
+                        institution_name=tdp_inst,
+                    )
+                    file_url = upload_docx_to_drive(drive_svc, folder_id, filename, docx_bytes)
+                    update_sheet_cell(sheets_svc, sp_id, sheet_tab, r_idx + 2, sc_idx, file_url)
+                    st.success(f"Completed {u_obj['unit_title']} - {filename} uploaded & linked in Row {r_idx + 2}: {file_url}")
+                except Exception as exc:
+                    st.error(f"Failed generating {u_obj['unit_title']}: {type(exc).__name__}: {exc}")
         return
 
     # Column mapping
