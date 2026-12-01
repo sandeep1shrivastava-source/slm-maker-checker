@@ -649,6 +649,8 @@ def build_institutional_script_docx(
 
 
 
+NON_VIDEO_MARKERS = ("introductory caselet", "summary", "key terms", "descriptive questions", "references", "case study")
+
 def parse_tutorial_dev_plan(
     headers: List[str],
     rows: List[List[str]],
