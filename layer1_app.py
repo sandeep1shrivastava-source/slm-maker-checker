@@ -82,7 +82,13 @@ gemini_api_key = str(st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_
 ])
 
 with tab_scripts:
-    render_script_maker_ui(
+    import subprocess
+try:
+    _rev = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL).decode().strip()
+except Exception:
+    _rev = "unknown"
+st.sidebar.caption(f"Live Build: `{_rev}`")
+render_script_maker_ui(
         gemini_api_key=gemini_api_key,
         model_name=model_choice,
         drive_svc=drive_svc,
