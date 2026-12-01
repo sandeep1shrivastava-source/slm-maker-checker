@@ -32,7 +32,7 @@ with st.sidebar:
     st.markdown("### Gemini Engine Settings")
     model_choice = st.selectbox(
         "Gemini Model",
-        options=["gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview"],
+        options=["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.1-pro-preview"],
         index=0,
         key="l1_model_choice",
     )
@@ -65,7 +65,7 @@ else:
             use_container_width=True,
         )
 
-gemini_api_key = str(st.secrets.get("GEMINI_API_KEY", "")).strip()
+gemini_api_key = str(st.secrets.get("GEMINI_API_KEY") or st.secrets.get("GOOGLE_API_KEY") or (st.secrets.get("api_keys", {}) or {}).get("gemini") or "").strip()
 
 (
     tab_scripts,

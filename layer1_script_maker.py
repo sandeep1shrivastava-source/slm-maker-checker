@@ -20,8 +20,8 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 # PHASE-1A: UGC-DEB / SWAYAM VIDEO SCRIPT MAKER (v3.20)
 # ==============================================================================
 
-DEFAULT_MODEL = "gemini-2.5-flash"
-FALLBACK_MODELS = ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"]
+DEFAULT_MODEL = "gemini-3.8-flash"
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.1-pro-preview"]
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
@@ -302,6 +302,7 @@ def call_gemini_with_retry(
 ) -> str:
     models_to_try = [model_name] + [m for m in FALLBACK_MODELS if m != model_name]
     last_err = None
+    all_errs: List[str] = []
 
     for m in models_to_try:
         for attempt in range(max_retries):
@@ -323,9 +324,13 @@ def call_gemini_with_retry(
                     return text
             except Exception as e:
                 last_err = e
-                wait_s = min(30, (2 ** attempt) * 2)
+                all_errs.append(f"{m}[try {attempt+1}]: {type(e).__name__}: {e}")
+                err_str = str(e)
+                if "404" in err_str or "NOT_FOUND" in err_str or "API_KEY_INVALID" in err_str or "403" in err_str:
+                    break
+                wait_s = min(15, (2 ** attempt) * 2)
                 time.sleep(wait_s)
-    raise RuntimeError(f"Gemini generation failed after retries: {last_err}")
+    raise RuntimeError("Gemini generation failed -- " + " | ".join(dict.fromkeys(all_errs)))
 
 
 def parse_syllabus_structure(
