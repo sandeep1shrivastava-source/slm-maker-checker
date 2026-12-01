@@ -694,7 +694,7 @@ MANDATORY STRUCTURE & STYLE RULES:
    - **Pause and ask —** (at least 2 reflective learner questions)
    - **Quick consolidation —** (mid-video recap)
    - **In short —** (end-of-topic synthesis)
-   - **Coming up next —** (bridge to next video)
+   - **Coming up next —** (bridge to next video — OMIT this cue on the final video of the unit)
 5. DEPTH & NUANCE: Include concrete operational examples, nuances/trade-offs, and practical managerial takeaways.
 {closing_rule}
 
@@ -1003,9 +1003,9 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                                 prior_protagonists=protagonists,
                                 model_name=model_name,
                             )
-                            m_p = re.search(r"(\w+\s+\w+)\s+(?:heads|leads|is|runs|has)", tp_text[:1200])
-                            if m_p:
-                                protagonists.append(m_p.group(1))
+                            m_p = re.search(r"(?:Meet|meet|find our protagonist,|where)\s+([A-Z][a-z]+\s+[A-Z][a-z]+)", tp_text[:1500])
+                            p_name = m_p.group(1) if m_p else f"Video {sec['video_num']} protagonist"
+                            protagonists.append(f"Video {sec['video_num']} ({sec['section_title']}): {p_name}")
                             video_blocks.append({
                                 "video_num": sec["video_num"],
                                 "section_title": sec["section_title"],
