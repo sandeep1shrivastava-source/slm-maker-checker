@@ -712,6 +712,166 @@ def build_consolidated_unit_docx(
 ) -> bytes:
     doc = Document()
     for sec in doc.sections:
+        sec.page_width = Inches(8.27)
+        sec.page_height = Inches(11.69)
+        sec.top_margin = Inches(1.0)
+        sec.bottom_margin = Inches(1.0)
+        sec.left_margin = Inches(1.0)
+        sec.right_margin = Inches(1.0)
+
+    normal_style = doc.styles["Normal"]
+    normal_style.font.name = "Calibri"
+    normal_style.font.size = Pt(12)
+
+    def add_cover_line(text: str, bold: bool = False, size: float = 12, space_after: float = 10):
+        para = doc.add_paragraph()
+        para.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        para.paragraph_format.space_before = Pt(0)
+        para.paragraph_format.space_after = Pt(space_after)
+        run = para.add_run(text)
+        run.bold = bold
+        run.font.name = "Calibri"
+        run.font.size = Pt(size)
+        return para
+
+    first_v = video_blocks[0]["video_num"] if video_blocks else 1
+    last_v = video_blocks[-1]["video_num"] if video_blocks else len(video_blocks)
+
+    # Centered Cover Page matching reference layout
+    add_cover_line(course_title, bold=True, size=20, space_after=10)
+    add_cover_line(semester_label, bold=False, size=14, space_after=30)
+    add_cover_line(unit_title, bold=True, size=16, space_after=60)
+    add_cover_line(f"Video Lecture Scripts — Videos {first_v} to {last_v}", bold=False, size=13, space_after=10)
+    add_cover_line("Format: Teleprompter (TP)", bold=False, size=12, space_after=60)
+    add_cover_line(f"Faculty: {faculty_name}", bold=False, size=12, space_after=10)
+    add_cover_line(f"Institution: {institution_name}", bold=False, size=12, space_after=10)
+
+    cues = (
+        "Pause and ask —",
+        "Quick consolidation —",
+        "In short —",
+        "Coming up next —",
+        "Pause and ask -",
+        "Quick consolidation -",
+        "In short -",
+        "Coming up next -",
+    )
+
+    for vb in video_blocks:
+        doc.add_page_break()
+
+        # Video Header (16pt Bold, Justified, 1.5 line spacing)
+        p_hdr = doc.add_paragraph()
+        p_hdr.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        p_hdr.paragraph_format.space_before = Pt(0)
+        p_hdr.paragraph_format.space_after = Pt(10)
+        p_hdr.paragraph_format.line_spacing = 1.5
+        r_hdr = p_hdr.add_run(f"Video {vb['video_num']} — Section {vb['section_title']}")
+        r_hdr.bold = True
+        r_hdr.font.name = "Calibri"
+        r_hdr.font.size = Pt(16)
+
+        # Sub-topics Metadata Line (12pt Regular, Justified, 1.5 line spacing)
+        sub_line = " · ".join(vb.get("subtopics", []))
+        p_sub = doc.add_paragraph()
+        p_sub.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+        p_sub.paragraph_format.space_before = Pt(0)
+        p_sub.paragraph_format.space_after = Pt(10)
+        p_sub.paragraph_format.line_spacing = 1.5
+        r_sub = p_sub.add_run(f"Sub-topics: {sub_line}  |  Format: TP  |  Target duration: 20–25 minutes")
+        r_sub.font.name = "Calibri"
+        r_sub.font.size = Pt(12)
+
+        # Justified Spoken Teleprompter Paragraphs (12pt Calibri, 1.5 line spacing, 10pt after)
+        for raw_para in vb["tp_text"].splitlines():
+            txt = raw_para.strip()
+            if not txt:
+                continue
+            clean_txt = txt.replace("**", "")
+            para = doc.add_paragraph()
+            para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
+            para.paragraph_format.space_before = Pt(0)
+            para.paragraph_format.space_after = Pt(10)
+            para.paragraph_format.line_spacing = 1.5
+            matched_cue = next((c for c in cues if clean_txt.startswith(c)), None)
+            if matched_cue:
+                r1 = para.add_run(matched_cue)
+                r1.bold = True
+                r1.font.name = "Calibri"
+                r1.font.size = Pt(12)
+                r2 = para.add_run(clean_txt[len(matched_cue):])
+                r2.font.name = "Calibri"
+                r2.font.size = Pt(12)
+            else:
+                r = para.add_run(clean_txt)
+                r.font.name = "Calibri"
+                r.font.size = Pt(12)
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
+
+NON_VIDEO_MARKERS = ("introductory caselet", "summary", "key terms", "descriptive questions", "references", "case study")
+
+
+def generate_ehcb_unit_video_tp(
+    client: genai.Client,
+    course_title: str,
+    semester_label: str,
+    unit_num: int,
+    unit_title: str,
+    video_num: int,
+    total_videos: int,
+    section_title: str,
+    subtopics: List[str],
+    prior_protagonists: List[str],
+    model_name: str,
+) -> str:
+    sub_str = " · ".join(subtopics) if subtopics else section_title
+    is_last = (video_num % total_videos == 0) if total_videos > 0 else False
+    used_str = ", ".join(prior_protagonists) if prior_protagonists else "None yet"
+    closing_rule = (
+        f"6. FINAL UNIT SYNTHESIS: Because this is the final video of {unit_title} ({total_videos} videos total), "
+        f"include a comprehensive wrap-up connecting all sections of Unit {unit_num} AND callback to every protagonist met across the unit ({used_str}, plus today's protagonist)."
+        if is_last else
+        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline 'Coming up next —' previewing Video {video_num + 1}."
+    )
+    prompt = f"""You are a senior Indian MBA professor recording a SWAYAM / UGC-DEB Teleprompter (TP) video lecture.
+Write Video {video_num} ({total_videos} videos in this unit) for a complete Unit lecture bundle matching exact broadcast prose standards.
+
+COURSE: {course_title} ({semester_label})
+UNIT: {unit_title}
+VIDEO HEADER: Video {video_num} — Section {section_title}
+SUB-TOPICS: {sub_str}
+PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REPEAT NAMES/CITIES): {used_str}
+
+MANDATORY STRUCTURE & STYLE RULES:
+1. OPENING: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), introduce a fresh, realistic Indian business protagonist (full Indian name, specific role, specific company, and specific Indian city such as Bhubaneswar, Dehradun, Guwahati, Rajkot, Thrissur, Pune, Indore, Coimbatore, etc.) facing a concrete operational dilemma tied directly to {section_title}.
+2. SEQUENTIAL COVERAGE: Teach ALL sub-topics ({sub_str}) thoroughly in sequence (target 2,600–3,200 words of rich spoken essay prose, 20–25 minutes). Weave the protagonist's dilemma throughout every concept rather than dropping the story after the intro.
+3. ZERO NUMBERED SUB-HEADINGS IN PROSE: Do NOT output headings like '1.1.1 Meaning...' or bullet lists inside the spoken script. Use smooth conversational transitions.
+4. MANDATORY BOLD INLINE CUES: Include bold inline cues naturally at the start of transition paragraphs:
+   - **Pause and ask —** (at least 2 reflective learner questions)
+   - **Quick consolidation —** (mid-video recap)
+   - **In short —** (end-of-topic synthesis)
+   - **Coming up next —** (bridge to next video — OMIT this cue on the final video of the unit)
+5. DEPTH & NUANCE: Include concrete operational examples, nuances/trade-offs, and practical managerial takeaways.
+{closing_rule}
+
+Output ONLY the spoken Teleprompter paragraphs (no markdown headers, no stage directions in brackets, no bullet points)."""
+    return call_gemini_with_retry(client=client, prompt=prompt, model_name=model_name)
+
+
+def build_consolidated_unit_docx(
+    course_title: str,
+    semester_label: str,
+    unit_title: str,
+    video_blocks: List[Dict[str, Any]],
+    faculty_name: str = "[Faculty Name]",
+    institution_name: str = "[Institution Name]",
+) -> bytes:
+    doc = Document()
+    for sec in doc.sections:
         sec.top_margin = Inches(0.85)
         sec.bottom_margin = Inches(0.85)
         sec.left_margin = Inches(0.95)
