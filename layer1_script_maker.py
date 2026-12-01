@@ -655,6 +655,18 @@ def build_institutional_script_docx(
 NON_VIDEO_MARKERS = ("introductory caselet", "summary", "key terms", "descriptive questions", "references", "case study")
 
 
+CITY_SECTOR_SLOTS = [
+    ("Bengaluru, Karnataka", "enterprise SaaS & digital technology"),
+    ("Ahmedabad, Gujarat", "pharmaceuticals & specialty healthcare"),
+    ("Gurugram, Haryana", "BFSI, FinTech & financial services"),
+    ("Kochi, Kerala", "maritime logistics, retail & hospitality"),
+    ("Hyderabad, Telangana", "renewable energy, infrastructure & biotech"),
+    ("Jaipur, Rajasthan", "handicrafts export, FMCG & consumer goods"),
+    ("Kolkata, West Bengal", "heavy engineering, tea estates & supply chain"),
+    ("Indore, Madhya Pradesh", "agro-processing, edtech & mid-market manufacturing"),
+]
+
+
 def generate_ehcb_unit_video_tp(
     client: genai.Client,
     course_title: str,
@@ -669,14 +681,19 @@ def generate_ehcb_unit_video_tp(
     model_name: str,
 ) -> str:
     sub_str = " · ".join(subtopics) if subtopics else section_title
+    slot_idx = (video_num - 1) % len(CITY_SECTOR_SLOTS)
+    assigned_city, assigned_sector = CITY_SECTOR_SLOTS[slot_idx]
     is_last = (video_num % total_videos == 0) if total_videos > 0 else False
-    used_str = ", ".join(prior_protagonists) if prior_protagonists else "None yet"
+    used_str = "; ".join(prior_protagonists) if prior_protagonists else "None yet"
+
     closing_rule = (
-        f"6. FINAL UNIT SYNTHESIS: Because this is the final video of {unit_title} ({total_videos} videos total), "
-        f"include a comprehensive wrap-up connecting all sections of Unit {unit_num} AND callback to every protagonist met across the unit ({used_str}, plus today's protagonist)."
+        f"6. FINAL UNIT SYNTHESIS (NO 'Coming up next —'): Because this is the final video of {unit_title} ({total_videos} videos total), "
+        f"DO NOT include 'Coming up next —'. Instead, after 'In short —', write a warm, thorough closing synthesis of all 5 sections of Unit {unit_num} "
+        f"AND explicitly callback by full name and city to EVERY protagonist from this unit: {used_str}, plus today's protagonist in {assigned_city}."
         if is_last else
-        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline 'Coming up next —' previewing Video {video_num + 1}."
+        f"6. BRIDGE TO NEXT VIDEO: End with a bold inline **Coming up next —** previewing Video {video_num + 1}."
     )
+
     prompt = f"""You are a senior Indian MBA professor recording a SWAYAM / UGC-DEB Teleprompter (TP) video lecture.
 Write Video {video_num} ({total_videos} videos in this unit) for a complete Unit lecture bundle matching exact broadcast prose standards.
 
@@ -684,21 +701,21 @@ COURSE: {course_title} ({semester_label})
 UNIT: {unit_title}
 VIDEO HEADER: Video {video_num} — Section {section_title}
 SUB-TOPICS: {sub_str}
-PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REPEAT NAMES/CITIES): {used_str}
+MANDATORY SETTING FOR THIS VIDEO: {assigned_city} — {assigned_sector} sector (DO NOT use Coimbatore or CNC machining).
+PRIOR PROTAGONISTS ALREADY USED IN THIS UNIT (DO NOT REUSE ANY FIRST NAME, SURNAME, COMPANY, OR CITY): {used_str}
 
 MANDATORY STRUCTURE & STYLE RULES:
-1. OPENING: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), introduce a fresh, realistic Indian business protagonist (full Indian name, specific role, specific company, and specific Indian city such as Bhubaneswar, Dehradun, Guwahati, Rajkot, Thrissur, Pune, Indore, Coimbatore, etc.) facing a concrete operational dilemma tied directly to {section_title}.
+1. OPENING & STORY ANCHOR: Start spoken prose with 'Hello learners!' (or 'Hello learners, welcome back!'), introduce a realistic Indian HR/business protagonist (distinct Indian full name, role, realistic company name, located in {assigned_city} in the {assigned_sector} sector) facing a concrete operational dilemma tied directly to {section_title}.
 2. SEQUENTIAL COVERAGE: Teach ALL sub-topics ({sub_str}) thoroughly in sequence (target 2,600–3,200 words of rich spoken essay prose, 20–25 minutes). Weave the protagonist's dilemma throughout every concept rather than dropping the story after the intro.
-3. ZERO NUMBERED SUB-HEADINGS IN PROSE: Do NOT output headings like '1.1.1 Meaning...' or bullet lists inside the spoken script. Use smooth conversational transitions.
+3. ZERO NUMBERED SUB-HEADINGS OR MARKDOWN SYMBOLS: Do NOT output headings, bullet lists, or single-asterisk italics like *what* or *how* inside the spoken script. Write pure, clean spoken paragraphs.
 4. MANDATORY BOLD INLINE CUES: Include bold inline cues naturally at the start of transition paragraphs:
    - **Pause and ask —** (at least 2 reflective learner questions)
    - **Quick consolidation —** (mid-video recap)
    - **In short —** (end-of-topic synthesis)
-   - **Coming up next —** (bridge to next video — OMIT this cue on the final video of the unit)
 5. DEPTH & NUANCE: Include concrete operational examples, nuances/trade-offs, and practical managerial takeaways.
 {closing_rule}
 
-Output ONLY the spoken Teleprompter paragraphs (no markdown headers, no stage directions in brackets, no bullet points)."""
+Output ONLY the spoken Teleprompter paragraphs (no markdown headers, no stage directions in brackets, no bullet points, no single asterisks)."""
     return call_gemini_with_retry(client=client, prompt=prompt, model_name=model_name)
 
 
@@ -787,7 +804,7 @@ def build_consolidated_unit_docx(
             txt = raw_para.strip()
             if not txt:
                 continue
-            clean_txt = txt.replace("**", "")
+            clean_txt = txt.replace("**", "").replace("*", "")
             para = doc.add_paragraph()
             para.alignment = WD_ALIGN_PARAGRAPH.JUSTIFY
             para.paragraph_format.space_before = Pt(0)
@@ -917,7 +934,7 @@ def build_consolidated_unit_docx(
             txt = raw_para.strip()
             if not txt:
                 continue
-            clean_txt = txt.replace("**", "")
+            clean_txt = txt.replace("**", "").replace("*", "")
             p = doc.add_paragraph()
             p.paragraph_format.space_after = Pt(6)
             p.paragraph_format.line_spacing = 1.15
@@ -1163,9 +1180,13 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
                                 prior_protagonists=protagonists,
                                 model_name=model_name,
                             )
-                            m_p = re.search(r"(?:Meet|meet|find our protagonist,|where)\s+([A-Z][a-z]+\s+[A-Z][a-z]+)", tp_text[:1500])
-                            p_name = m_p.group(1) if m_p else f"Video {sec['video_num']} protagonist"
-                            protagonists.append(f"Video {sec['video_num']} ({sec['section_title']}): {p_name}")
+                            m_p = re.search(
+                                r"(?:Meet|meet|Picture this:|introduce|case of|where)\s+([A-Z](?:\.|[a-z]+)\s+(?:[A-Z](?:\.|[a-z]+)\s+)?[A-Z][a-z]+)",
+                                tp_text[:1800],
+                            )
+                            p_name = m_p.group(1).strip() if m_p else f"Protagonist of Video {sec['video_num']}"
+                            slot_city = CITY_SECTOR_SLOTS[(sec["video_num"] - 1) % len(CITY_SECTOR_SLOTS)][0]
+                            protagonists.append(f"Video {sec['video_num']} ({sec['section_title']}): {p_name} in {slot_city}")
                             video_blocks.append({
                                 "video_num": sec["video_num"],
                                 "section_title": sec["section_title"],
