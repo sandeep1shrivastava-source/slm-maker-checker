@@ -680,6 +680,7 @@ def generate_ehcb_unit_video_tp(
     subtopics: List[str],
     prior_protagonists: List[str],
     model_name: str,
+    next_section_title: str = "",
 ) -> str:
     sub_str = " · ".join(subtopics) if subtopics else section_title
     slot_idx = (video_num - 1) % len(CITY_SECTOR_SLOTS)
