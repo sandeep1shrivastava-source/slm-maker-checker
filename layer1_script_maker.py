@@ -21,7 +21,7 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 # ==============================================================================
 
 DEFAULT_MODEL = "gemini-3.8-flash"
-FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3.1-pro-preview"]
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview"]
 
 SCOPES = [
     "https://www.googleapis.com/auth/drive",
@@ -130,6 +130,9 @@ def write_sheet_cell(
         valueInputOption="USER_ENTERED",
         body={"values": [[value]]},
     ).execute()
+
+
+update_sheet_cell = write_sheet_cell
 
 
 def fetch_drive_text_or_docx(drive_svc, url_or_id: str) -> str:
