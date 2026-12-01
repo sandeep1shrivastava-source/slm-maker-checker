@@ -774,7 +774,17 @@ def render_script_maker_ui(credentials=None, gemini_api_key="", model_name=DEFAU
             st.error("Invalid Google Sheet URL or ID.")
         else:
             try:
-                headers, rows = read_sheet_rows(sheets_svc, sp_id, sheet_tab)
+                try:
+                    headers, rows = read_sheet_rows(sheets_svc, sp_id, sheet_tab)
+                except HttpError as e:
+                    if e.resp.status == 400 and "Office file" in str(e):
+                        meta = drive_svc.files().get(fileId=sp_id, fields="name", supportsAllDrives=True).execute()
+                        copied = drive_svc.files().copy(fileId=sp_id, body={"name": meta.get("name", "Tracker") + " (Google Sheet)", "mimeType": "application/vnd.google-apps.spreadsheet"}, supportsAllDrives=True).execute()
+                        sp_id = copied["id"]
+                        headers, rows = read_sheet_rows(sheets_svc, sp_id, sheet_tab)
+                        st.info(f"Auto-converted Excel (.xlsx) to native Google Sheet: https://docs.google.com/spreadsheets/d/{sp_id}")
+                    else:
+                        raise
                 st.session_state["sm_headers"] = headers
                 st.session_state["sm_rows"] = rows
                 st.session_state["sm_sp_id"] = sp_id
