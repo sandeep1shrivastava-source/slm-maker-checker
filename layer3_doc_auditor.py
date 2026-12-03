@@ -1082,6 +1082,60 @@ def analyze_mcq_deterministic(df: pd.DataFrame | None, text: str) -> dict:
                         break
             stems_seen.append((f"Q{q_num}", tokens))
 
+    result["date_coerced_items"] = []
+    result["sr_no_gaps"] = []
+    result["weak_distractors"] = []
+    result["unit_breakdown"] = {}
+    if df is not None and not df.empty:
+        _sr_col = next((c for c in df.columns if any(k in str(c).lower() for k in ["sr", "s.no", "q_no", "qno", "question_no"])), None)
+        _prev_sr = None
+        _months = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+        _date_pat = re.compile(rf"^(?:{_months})[\-/]\d{1,4}$|^\d{4}-\d{2}-\d{2}", re.I)
+        _giveaway_pat = re.compile(r"(?:font\s*size|music|literature|cooking|gardening|horoscope|astrology)", re.I)
+        for _r_idx, _r in df.iterrows():
+            _q_ref = f"Q{_r_idx + 1}"
+            if _sr_col is not None:
+                _sr_raw = str(_r.get(_sr_col, "")).strip()
+                if _sr_raw.isdigit():
+                    _sr_val = int(_sr_raw)
+                    _q_ref = f"Q{_sr_val}"
+                    if _prev_sr is not None and _sr_val > _prev_sr + 1:
+                        result["sr_no_gaps"].append(f"Sr No jumps from {_prev_sr} to {_sr_val}")
+                    _prev_sr = _sr_val
+            for _ok in ("A", "B", "C", "D", "ans"):
+                if _ok in col_map:
+                    _cell_v = str(_r.get(col_map[_ok], "")).strip()
+                    if _date_pat.match(_cell_v):
+                        result["date_coerced_items"].append({"item_ref": _q_ref, "issue": f"Option/Answer cell {_ok} corrupted by Excel date auto-formatting ({_cell_v}).", "fix": "Restore fraction (e.g. 4/52) and format cells as Text."})
+                    elif _ok != "ans" and _giveaway_pat.search(_cell_v):
+                        result["weak_distractors"].append({"item_ref": _q_ref, "issue": f"Weak/off-domain distractor in Option {_ok}: {_cell_v[:60]}."})
+    result["date_coerced_items"] = []
+    result["sr_no_gaps"] = []
+    result["weak_distractors"] = []
+    result["unit_breakdown"] = {}
+    if df is not None and not df.empty:
+        _sr_col = next((c for c in df.columns if any(k in str(c).lower() for k in ["sr", "s.no", "q_no", "qno", "question_no"])), None)
+        _prev_sr = None
+        _months = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+        _date_pat = re.compile(rf"^(?:{_months})[\-/]\d{1,4}$|^\d{4}-\d{2}-\d{2}", re.I)
+        _giveaway_pat = re.compile(r"(?:font\s*size|music|literature|cooking|gardening|horoscope|astrology)", re.I)
+        for _r_idx, _r in df.iterrows():
+            _q_ref = f"Q{_r_idx + 1}"
+            if _sr_col is not None:
+                _sr_raw = str(_r.get(_sr_col, "")).strip()
+                if _sr_raw.isdigit():
+                    _sr_val = int(_sr_raw)
+                    _q_ref = f"Q{_sr_val}"
+                    if _prev_sr is not None and _sr_val > _prev_sr + 1:
+                        result["sr_no_gaps"].append(f"Sr No jumps from {_prev_sr} to {_sr_val}")
+                    _prev_sr = _sr_val
+            for _ok in ("A", "B", "C", "D", "ans"):
+                if _ok in col_map:
+                    _cell_v = str(_r.get(col_map[_ok], "")).strip()
+                    if _date_pat.match(_cell_v):
+                        result["date_coerced_items"].append({"item_ref": _q_ref, "issue": f"Option/Answer cell {_ok} corrupted by Excel date auto-formatting ({_cell_v}).", "fix": "Restore fraction (e.g. 4/52) and format cells as Text."})
+                    elif _ok != "ans" and _giveaway_pat.search(_cell_v):
+                        result["weak_distractors"].append({"item_ref": _q_ref, "issue": f"Weak/off-domain distractor in Option {_ok}: {_cell_v[:60]}."})
     total = result["total_questions"]
     dist = result["key_distribution"]
     if total > 0:
