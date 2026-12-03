@@ -88,6 +88,9 @@ def extract_docx_structure(path: Path) -> Dict:
         words = txt.split()
         if len(words) > 220:
             long_paragraphs += 1
+        if re.search(r"(correctly rewritten by human|as an ai language model|regenerated response)", txt, re.I):
+            stray_artifacts += 1
+            placeholder_leaks.append(txt[:80])
         if re.search(r"(\*\*|###|```|\[Insert|\[Faculty Name\]|\[Institution Name\])", txt, re.I):
             stray_artifacts += 1
             if re.search(r"\[(Insert|Faculty|Institution).*?\]", txt, re.I):
@@ -164,7 +167,8 @@ def segment_sections(paragraphs: List[Dict]) -> Dict[str, List[str]]:
         txt = p["text"]
         m = re.match(r"^(\d+\.\d+(?:\.\d+)?)\s+(.+)$", txt)
         if m:
-            current_key = m.group(1)
+            _st = m.group(2).strip()
+            current_key = f"{m.group(1)} {_st.upper()}" if re.match(r"(Summary|Keywords|Self[\s\-]Assessment|References)\b", _st, re.I) else m.group(1)
             sections.setdefault(current_key, [])
         elif re.match(r"^(Learning Objectives|Structure|Summary|Keywords|Self-Assessment|References)\b", txt, re.I):
             current_key = txt.split(":")[0].strip().upper()
@@ -266,7 +270,7 @@ def run_deterministic_audit(
     # 6. Self-Assessment & In-Text Exercises (Max 8)
     sa_lines = []
     for k, v in sections.items():
-        if "SELF-ASSESSMENT" in k or k.endswith(".14"):
+        if "SELF-ASSESSMENT" in k or "SELF ASSESSMENT" in k or k.endswith(".14"):
             sa_lines.extend(v)
     q_count = len(sa_lines)
     numbered_q = sum(1 for q in sa_lines if re.match(r"^(Q?\d+[\.\)]|\([a-z]\))", q))
