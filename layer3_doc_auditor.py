@@ -2686,12 +2686,17 @@ def main():
     if sel_subj != "All":
         work_df = work_df[work_df["_subj"] == sel_subj]
 
-    c_hide, c_cap = st.columns([2, 2])
+    c_hide, c_r1, c_r2, c_cap = st.columns([2.2, 1.1, 1.1, 1.6])
     hide_audited = c_hide.checkbox("Hide already-audited rows (where QA Report Link exists)", value=True)
     if hide_audited:
         work_df = work_df[~work_df["_existing_report"].str.startswith("http")]
 
-    max_rows = int(c_cap.slider("Max rows per execution:", min_value=1, max_value=50, value=15))
+    _min_sr = int(work_df["_sheet_row"].min()) if not work_df.empty else 2
+    _max_sr = int(work_df["_sheet_row"].max()) if not work_df.empty else 2
+    start_sheet_row = int(c_r1.number_input("From Sheet Row:", min_value=2, max_value=max(2, _max_sr), value=_min_sr, step=1))
+    end_sheet_row = int(c_r2.number_input("To Sheet Row:", min_value=start_sheet_row, max_value=max(start_sheet_row, _max_sr), value=min(max(start_sheet_row, _max_sr), start_sheet_row + 99), step=1))
+    work_df = work_df[(work_df["_sheet_row"] >= start_sheet_row) & (work_df["_sheet_row"] <= end_sheet_row)].copy()
+    max_rows = int(c_cap.slider("Max rows per click:", min_value=1, max_value=100, value=min(50, max(1, len(work_df)))))
     work_df = work_df.head(max_rows).copy()
 
     if work_df.empty:
@@ -2789,14 +2794,21 @@ def main():
                     raise ValueError(f"No readable text extracted from '{ms_fname}'.")
 
                 effective_syl_text = global_syl_text
-                if row_syl_url.startswith("http") and syl_precedence.startswith("Use Global"):
-                    s_id = extract_drive_id(row_syl_url)
-                    if s_id:
-                        if s_id not in row_syllabus_cache:
-                            sb, sfn, _ = download_drive_file_bytes(drive_svc, s_id)
-                            stxt, _ = extract_text_and_df_from_buffer(sb, sfn)
-                            row_syllabus_cache[s_id] = stxt
-                        effective_syl_text = row_syllabus_cache[s_id]
+                if "http" in row_syl_url and syl_precedence.startswith("Use Global"):
+                    import re as _re_syl
+                    _syl_urls = _re_syl.findall(r"https?://[\s,;]+", row_syl_url)
+                    _merged_syl = []
+                    for _u_idx, _s_url in enumerate(_syl_urls, 1):
+                        s_id = extract_drive_id(_s_url)
+                        if s_id:
+                            if s_id not in row_syllabus_cache:
+                                sb, sfn, _ = download_drive_file_bytes(drive_svc, s_id)
+                                stxt, _ = extract_text_and_df_from_buffer(sb, sfn)
+                                row_syllabus_cache[s_id] = stxt
+                            if row_syllabus_cache[s_id].strip():
+                                _merged_syl.append(f"--- Structure Doc {_u_idx} ---\n" + row_syllabus_cache[s_id])
+                    if _merged_syl:
+                        effective_syl_text = "\n\n".join(_merged_syl)
 
                 mcq_stats = (
                     analyze_mcq_deterministic(ms_df, ms_text)
