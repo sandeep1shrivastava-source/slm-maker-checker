@@ -701,12 +701,34 @@ def download_drive_file_bytes(drive_svc, file_id: str):
         request = drive_svc.files().get_media(fileId=file_id, supportsAllDrives=True)
         effective_mime = mime
 
-    downloader = MediaIoBaseDownload(buf, request)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
-    buf.seek(0)
-    return buf, name, effective_mime
+    try:
+        downloader = MediaIoBaseDownload(buf, request)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+        buf.seek(0)
+        return buf, name, effective_mime
+    except Exception as _dl_exc:
+        if "cannotDownloadFile" in str(_dl_exc) or "cannot be downloaded by the user" in str(_dl_exc):
+            try:
+                _docs_svc = build("docs", "v1", credentials=drive_svc._http.credentials)
+                _gdoc = _docs_svc.documents().get(documentId=file_id).execute()
+                import docx as _dx_fb
+                _out_d = _dx_fb.Document()
+                for _el in _gdoc.get("body", {}).get("content", []):
+                    _para = _el.get("paragraph")
+                    if _para:
+                        _ptxt = "".join(r.get("textRun", {}).get("content", "") for r in _para.get("elements", [])).strip()
+                        if _ptxt:
+                            _out_d.add_paragraph(_ptxt)
+                _fb_buf = io.BytesIO()
+                _out_d.save(_fb_buf)
+                _fb_buf.seek(0)
+                _fb_name = name if name.lower().endswith(".docx") else f"{name}.docx"
+                return _fb_buf, _fb_name, "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            except Exception:
+                raise _dl_exc
+        raise
 
 
 def _classify_excel_sheet_df(df: pd.DataFrame, sheet_name: str) -> str:
@@ -3149,10 +3171,11 @@ def main():
                 _raw_e = str(row_exc)
                 if "cannot be downloaded by the user" in _raw_e or "cannotDownloadFile" in _raw_e:
                     err_msg = "Skipped: Owner disabled download on Drive file"
+                    st.warning(f"Row {sheet_row} skipped: Owner disabled download/copy permissions on Drive file ({file_id if 'file_id' in locals() else ms_url}).")
                 else:
                     err_msg = f"Error: {_raw_e[:180]}"
-                if step_i == 1:
-                    st.error(f"Row {sheet_row} failed: {row_exc}")
+                    if step_i == 1:
+                        st.error(f"Row {sheet_row} failed: {row_exc}")
                 out_ws.cell(row=sheet_row, column=status_col_0idx + 1, value=err_msg)
                 if tracker["is_live_gsheet"]:
                     try:
