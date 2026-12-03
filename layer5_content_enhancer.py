@@ -288,7 +288,10 @@ def parse_layer4_docx_report(report_source) -> dict:
         m = re.search(r"(?:score|rating|total)[\s:]*(\d+(?:\.\d+)?%?)", p, re.I)
         if m and not overall_score:
             overall_score = m.group(1)
-        if any(k in p.lower() for k in ("verdict", "status", "reject", "rework", "accept", "pass")) and len(p) < 140:
+        vm = re.search(r"verdict\s+of\s+(Minor Changes|Major Rework|Accept|Pass|Reject)", p, re.I)
+        if vm:
+            verdict = vm.group(1)
+        elif any(k in p.lower() for k in ("verdict", "status", "reject", "rework", "accept", "pass")) and len(p) < 140:
             verdict = p
     score_breakdown, findings = [], []
     for t_idx, tbl in enumerate(doc.tables, start=1):
@@ -305,7 +308,19 @@ def parse_layer4_docx_report(report_source) -> dict:
                 if any(r):
                     item = " | ".join([c for c in r if c])
                     findings.append(f"[L4-T{t_idx}-R{r_i}] {item}")
+    in_fixes_sec = False
     for p in paras:
+        pl = p.lower()
+        if pl.startswith("fixes that would lift the score"):
+            in_fixes_sec = True
+            continue
+        if in_fixes_sec:
+            if pl.startswith("doing that would bring"):
+                in_fixes_sec = False
+                continue
+            if len(p) > 12 and not pl.startswith("resolve flagged structural"):
+                findings.append(p)
+            continue
         if p.startswith(("-", "*", "\u2022")) or re.match(r"^\d+[\.\)]", p):
             if len(p) > 15:
                 findings.append(p)
