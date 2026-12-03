@@ -2937,21 +2937,23 @@ def main():
                 except Exception:
                     pass
 
+                _verdict_txt = str(audit_dict.get("executive_verdict", "")).split(".")[0][:80] or ("Approved for Production" if float(score) >= 85 else ("Minor Changes" if float(score) >= 70 else "Major Changes"))
+                import re as _re_cov
+                _cm = _re_cov.search(r"(\d+(?:\.\d+)?%)", str(audit_dict.get("mapping_verdict", "")))
+                _cov_pct_str = _cm.group(1) if _cm else ""
+                _flags_str = "; ".join(str(x) for x in (audit_dict.get("priority_fixes") or [])[:3])[:250]
+                _extra_l4 = {"layer 4 audit mode": f"{selected_provider} ({active_model_id})", "layer 4 audit 1 score": f"{score}%", "layer 4 audit 1 verdict": _verdict_txt, "syllabus coverage %": _cov_pct_str, "critical flags summary": _flags_str}
+                for _hk, _vv in _extra_l4.items():
+                    if _hk in lower_headers and _vv:
+                        out_ws.cell(row=sheet_row, column=lower_headers.index(_hk) + 1, value=_vv)
                 if tracker["is_live_gsheet"]:
                     import time as _t_sync
                     _t_sync.sleep(1.05)
-                    sync_live_sheet_row(
-                        sheets_svc=sheets_svc,
-                        spreadsheet_id=tracker["id"],
-                        tab_name=selected_tab,
-                        header_row_1idx=header_row_1idx,
-                        data_row_1idx=sheet_row,
-                        link_col_0idx=link_col_0idx,
-                        status_col_0idx=status_col_0idx,
-                        report_link=report_drive_link,
-                        status_text=status_label,
-                        write_headers=(write_new_headers and step_i == 1),
-                    )
+                    sync_live_sheet_row(sheets_svc=sheets_svc, spreadsheet_id=tracker["id"], tab_name=selected_tab, header_row_1idx=header_row_1idx, data_row_1idx=sheet_row, link_col_0idx=link_col_0idx, status_col_0idx=status_col_0idx, report_link=report_drive_link, status_text=status_label, write_headers=(write_new_headers and step_i == 1))
+                    _safe_t = selected_tab.replace("'", "''")
+                    _extra_updates = [{"range": f"'{_safe_t}'!{col_idx_to_a1(lower_headers.index(_hk))}{sheet_row}", "values": [[_vv]]} for _hk, _vv in _extra_l4.items() if _hk in lower_headers and _vv]
+                    if _extra_updates:
+                        sheets_svc.spreadsheets().values().batchUpdate(spreadsheetId=tracker["id"], body={"valueInputOption": "USER_ENTERED", "data": _extra_updates}).execute()
 
                 results_log.append(
                     {
