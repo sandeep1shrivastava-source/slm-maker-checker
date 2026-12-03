@@ -136,7 +136,6 @@ def send_layer3_otp_email(recipient_email: str, otp_code: str) -> tuple[bool, st
     smtp_port = int(st.secrets.get("SMTP_PORT", 587))
     smtp_user = str(
         st.secrets.get("SMTP_USER")
-        or st.error("Access locked: Configure APPROVED_EMAILS in Streamlit Secrets.")
         or st.secrets.get("EMAIL_USER")
         or ""
     ).strip()
@@ -937,6 +936,37 @@ def compute_ai_burstiness_cv(text: str) -> float:
     return round(math.sqrt(variance) / mean_len, 3)
 
 
+def _parse_mcq_rows_from_text(text: str) -> pd.DataFrame | None:
+    """Best-effort DataFrame reconstruction when an MCQ workbook was flattened into text."""
+    if not text or not text.strip():
+        return None
+    rows = []
+    for line in text.splitlines():
+        if not re.search(r"\b(?:Row\s+\d+|Q\d+)\b", line) or "|" not in line:
+            continue
+        parts = [p.strip() for p in line.split("|")]
+        rec = {"Question": "", "A": "", "B": "", "C": "", "D": "", "Answer": "", "Unit": ""}
+        for seg in parts:
+            low = seg.lower()
+            if any(k in low for k in ("question:", "stem:", "q_text:", "problem:")):
+                rec["Question"] = seg.split(":", 1)[1].rsplit(":", 1)[-1].strip()
+            elif re.match(r"^(?:opt(?:ion)?\s*)?a\s*[:\-\)]", low):
+                rec["A"] = re.split(r"[:\-\)]", seg, maxsplit=1)[1].strip()
+            elif re.match(r"^(?:opt(?:ion)?\s*)?b\s*[:\-\)]", low):
+                rec["B"] = re.split(r"[:\-\)]", seg, maxsplit=1)[1].strip()
+            elif re.match(r"^(?:opt(?:ion)?\s*)?c\s*[:\-\)]", low):
+                rec["C"] = re.split(r"[:\-\)]", seg, maxsplit=1)[1].strip()
+            elif re.match(r"^(?:opt(?:ion)?\s*)?d\s*[:\-\)]", low):
+                rec["D"] = re.split(r"[:\-\)]", seg, maxsplit=1)[1].strip()
+            elif any(low.startswith(k) for k in ("ans:", "answer:", "correct:", "key:", "solution:")):
+                rec["Answer"] = seg.split(":", 1)[1].strip()
+            elif any(low.startswith(k) for k in ("unit:", "module:", "topic:")):
+                rec["Unit"] = seg.split(":", 1)[1].strip()
+        if rec["Question"]:
+            rows.append(rec)
+    return pd.DataFrame(rows) if rows else None
+
+
 def analyze_mcq_deterministic(df: pd.DataFrame | None, text: str) -> dict:
     """
     Performs 100% deterministic verification of MCQ banks:
@@ -945,6 +975,9 @@ def analyze_mcq_deterministic(df: pd.DataFrame | None, text: str) -> dict:
     - Syllabus meta-leak detection ('described in the syllabus')
     - Forced 'Where/When' stem opening detection
     """
+    if (df is None or df.empty) and text:
+        df = _parse_mcq_rows_from_text(text)
+
     result = {
         "total_questions": 0,
         "key_distribution": {"A": 0, "B": 0, "C": 0, "D": 0, "Other": 0},
@@ -1211,24 +1244,115 @@ def build_deterministic_fallback_report(
     ai_cv: float,
     has_syllabus: bool,
     warning_note: str = "",
+    precheck: dict | None = None,
+    manuscript_text: str = "",
+    syllabus_text: str = "",
+    docx_bytes: bytes | None = None,
 ) -> dict:
     rep = _legacy_build_deterministic_fallback_report(title, fmt, mcq_stats, ai_cv, has_syllabus, warning_note)
     is_mcq = any(k in str(fmt).lower() for k in ("mcq", "question", "qb", "quiz"))
+    cfg = get_active_thresholds()
+    min_cv = float(cfg.get("min_cv", 0.40))
+    minor_min = float(cfg.get("minor_min", 70.0))
+
+    precheck = precheck or {}
+    prose_cv = float((precheck.get("burstiness") or {}).get("prose_cv", ai_cv))
+    cv_pass = prose_cv >= min_cv
 
     rep["ugc_plagiarism_level"] = "Level 0: Baseline Structural Pass (Run with live AI for semantic similarity)"
     rep["ai_index_verdict"] = (
-        f"Pass — Natural academic cadence (Burstiness CV: {ai_cv:.3f})"
-        if ai_cv >= get_active_thresholds()['min_cv']
-        else f"Review Recommended — Low sentence variation (Burstiness CV: {ai_cv:.3f})"
+        f"Pass — Natural academic cadence (Burstiness CV: {prose_cv:.3f})"
+        if cv_pass
+        else f"Review Recommended — Low sentence variation (Burstiness CV: {prose_cv:.3f} < {min_cv:.2f})"
     )
     rep["checker_independent_audit"] = "Deterministic Fallback Mode (AI provider temporarily unavailable)"
 
+    if not is_mcq and (docx_bytes or manuscript_text.strip()):
+        try:
+            import tempfile
+            from pathlib import Path as _P
+            import docx as _dx
+            from offline_slm_auditor import run_deterministic_audit as _run_det_slm
+            with tempfile.TemporaryDirectory() as _td:
+                _tp = _P(_td)
+                _ms_p = _tp / 'target.docx'
+                if docx_bytes:
+                    _ms_p.write_bytes(docx_bytes)
+                else:
+                    _d = _dx.Document()
+                    for _ln in manuscript_text.splitlines():
+                        if _ln.strip():
+                            _d.add_paragraph(_ln.strip())
+                    _d.save(str(_ms_p))
+                _syl_p = None
+                if syllabus_text.strip():
+                    _syl_p = _tp / 'syllabus.docx'
+                    _sd = _dx.Document()
+                    for _sln in syllabus_text.splitlines():
+                        if _sln.strip():
+                            _sd.add_paragraph(_sln.strip())
+                    _sd.save(str(_syl_p))
+                _det_rep = _run_det_slm(_ms_p, baseline_path=None, expected_chapters=1)
+                rep['ugc_plagiarism_level'] = 'NOT RUN (Requires Institutional Similarity Tool)'
+                rep['ai_index_verdict'] = _det_rep.ai_index_text
+                rep['checker_independent_audit'] = 'True (Zero-Key Deterministic 12-Parameter Engine)'
+                rep['overall_score'] = _det_rep.overall_score
+                rep['executive_verdict'] = (f'[{warning_note}] ' if warning_note else '') + _det_rep.executive_summary
+                rep['layer2_slm_matrix'] = [
+                    {
+                        'param_no': prm.number,
+                        'dimension': prm.dimension,
+                        'score_achieved': prm.score,
+                        'weight': int(prm.max_score),
+                        'findings': ' '.join(prm.findings),
+                        'remediation': 'Address flagged structural/citation items and re-verify.',
+                    }
+                    for prm in _det_rep.parameters
+                ]
+                rep['layer2_mcq_defects'] = []
+                rep['score_breakdown'] = [
+                    {'criteria': d.criteria, 'max_deduction': d.max_deduction, 'deducted': d.deducted, 'finding': d.finding}
+                    for d in _det_rep.deductions if d.criteria.lower() != 'final score'
+                ]
+                if syllabus_text.strip():
+                    import re as _re
+                    _syl_lines = [ln.strip(' -*	•') for ln in syllabus_text.splitlines() if len(ln.strip()) >= 8 and not ln.strip().lower().startswith(('course', 'subject', 'credit', 'semester', 'total', 'page'))][:25]
+                    _ms_low = manuscript_text.lower()
+                    _map_rows = []
+                    _cov_cnt = 0
+                    for _idx_s, _st in enumerate(_syl_lines, 1):
+                        _kws = [w for w in _re.findall(r'[a-z]{4,}', _st.lower()) if w not in {'unit', 'module', 'chapter', 'introduction', 'concepts', 'overview', 'study', 'using', 'based'}]
+                        _hit = bool(_kws) and (sum(1 for w in _kws if w in _ms_low) / len(_kws)) >= 0.5
+                        if _hit:
+                            _cov_cnt += 1
+                        _map_rows.append({'unit': str(_idx_s), 'topic': _st[:110], 'items_covered': 'Matched in text' if _hit else 'Missing / Low coverage', 'status': '✔ Covered' if _hit else '✘ Missing'})
+                    _tot_s = max(1, len(_map_rows))
+                    _pct_s = round((_cov_cnt / _tot_s) * 100, 1)
+                    rep['syllabus_mapping'] = _map_rows
+                    rep['syllabus_mapping_status'] = 'Fully mapped' if _pct_s >= 85 else ('Partly mapped' if _pct_s >= 35 else 'Poorly mapped')
+                    rep['mapping_verdict'] = f'Deterministic syllabus cross-check: {_cov_cnt}/{_tot_s} topics ({_pct_s}%) matched in manuscript.'
+                    rep['layer2_slm_matrix'][0]['score_achieved'] = round(max(2.0, min(10.0, (_pct_s / 100.0) * 10.0)), 1)
+                    rep['layer2_slm_matrix'][0]['findings'] = rep['mapping_verdict']
+                    rep['overall_score'] = round(sum(float(x['score_achieved']) for x in rep['layer2_slm_matrix']), 1)
+                if _det_rep.critical_flags:
+                    rep['priority_fixes'] = list(_det_rep.critical_flags) + rep.get('priority_fixes', [])[:2]
+                if precheck:
+                    rep = enforce_post_audit_gates(rep, precheck)
+                return rep
+        except Exception as _det_err:
+            import traceback as _tb
+            print(f'[Deterministic Engine Fallback] {_det_err}', flush=True)
+            rep['executive_verdict'] = f'[DET_ERR: {type(_det_err).__name__}: {_det_err}] ' + rep.get('executive_verdict', '')
+
     if not is_mcq:
+        cv_scale = 1.0 if cv_pass else 0.78
+        syl_score = 8.0 if has_syllabus else 6.5
+        lang_score = round(7.0 * cv_scale, 1)
         slm_dims = [
-            (1, "Syllabus & Curriculum Mapping", 8.0, 10, "Syllabus attached; re-run with active AI for unit-by-unit LO mapping." if has_syllabus else "No syllabus attached; inferred from unit headings."),
-            (2, "Instructional Design & Structure", 8.5, 10, "Narrative and section hierarchy verified structurally."),
-            (3, "Conceptual Depth & Academic Rigor", 8.0, 10, "Baseline structure verified; re-run with AI for SME depth audit."),
-            (4, "Language, Tone & Editorial Clarity", 7.0, 8, f"Natural academic sentence cadence detected (CV: {ai_cv:.3f})."),
+            (1, "Syllabus & Curriculum Mapping", syl_score, 10, "Syllabus attached; re-run with active AI for unit-by-unit LO mapping." if has_syllabus else "No syllabus attached; inferred from unit headings."),
+            (2, "Instructional Design & Structure", 8.0, 10, "Narrative and section hierarchy verified structurally."),
+            (3, "Conceptual Depth & Academic Rigor", 7.5, 10, "Baseline structure verified; re-run with AI for SME depth audit."),
+            (4, "Language, Tone & Editorial Clarity", lang_score, 8, f"Sentence cadence CV: {prose_cv:.3f} (threshold {min_cv:.2f})."),
             (5, "Real-world Examples & Caselets", 6.5, 8, "Baseline pass; verify domain caselets with live AI model."),
             (6, "Self-Assessment & In-Text Exercises", 6.5, 8, "Baseline pass; check unit-end exercises manually or via AI."),
             (7, "Summaries, Keywords & Key Takeaways", 5.0, 6, "Structural summary pass completed."),
@@ -1250,12 +1374,16 @@ def build_deterministic_fallback_report(
             for pno, dim, sc, wt, fnd in slm_dims
         ]
         rep["layer2_mcq_defects"] = []
-        rep["overall_score"] = round(sum(x[2] for x in slm_dims), 1)
+        raw_slm_score = round(sum(x[2] for x in slm_dims), 1)
+        if precheck.get("force_major_changes") or not cv_pass:
+            raw_slm_score = min(raw_slm_score, max(0.0, minor_min - 5.0))
+        rep["overall_score"] = raw_slm_score
+        gram_ded = 0 if cv_pass else 5
         rep["score_breakdown"] = [
             {"criteria": "Subject knowledge / factual errors", "max_deduction": "-30%", "deducted": "-4%", "finding": "Baseline structural pass (4 pts held pending live SME verification)."},
             {"criteria": "Technical errors (structure & citations)", "max_deduction": "-30%", "deducted": "-3%", "finding": "Narrative/structural review completed (3 pts held pending AI citation check)."},
             {"criteria": "Clarity & repetition", "max_deduction": "-20%", "deducted": "-5%", "finding": "0 near-duplicate blocks detected (5 pts held pending pedagogical depth check)."},
-            {"criteria": "Grammar & semantics", "max_deduction": "-10%", "deducted": "-2%", "finding": f"Natural academic cadence verified (CV: {ai_cv:.3f})."},
+            {"criteria": "Grammar & semantics", "max_deduction": "-10%", "deducted": f"-{gram_ded}%" if gram_ded else "-2%", "finding": f"Sentence cadence CV: {prose_cv:.3f} (min {min_cv:.2f})."},
             {"criteria": "Subject mismatch", "max_deduction": "-10%", "deducted": "-3%", "finding": "Aligned with target subject domain (3 pts held pending LO cross-mapping)."},
         ]
         rep["technical_errors_summary"] = "Narrative/structural review completed (SLM format)."
@@ -1277,6 +1405,11 @@ def build_deterministic_fallback_report(
             }
             for m in mcq_stats.get("technical_mismatches", [])[:15]
         ]
+        if precheck.get("force_major_changes"):
+            rep["overall_score"] = min(float(rep.get("overall_score", 0)), max(0.0, minor_min - 5.0))
+
+    if precheck:
+        rep = enforce_post_audit_gates(rep, precheck)
 
     return rep
 
@@ -1356,6 +1489,7 @@ def run_multi_provider_layer3_audit(
     syllabus_text: str,
     mcq_stats: dict,
     ai_cv: float,
+    docx_bytes: bytes | None = None,
 ) -> dict:
     """
     Routes the audit prompt to Google Gemini (with multi-key pool rotation),
@@ -1422,10 +1556,24 @@ def run_multi_provider_layer3_audit(
         except Exception:
             return []
 
+    _cfg = get_active_thresholds()
+    min_cv = float(_cfg.get("min_cv", 0.40))
+    fmt_upper = str(fmt).strip().upper()
+    cv_gate = min_cv if fmt_upper in ("SLM", "MODULE", "THEORY", "PPT", "DOCX") else 0.0
+    if docx_bytes:
+        try:
+            precheck = run_docx_forensic_precheck(docx_bytes, doc_type=fmt_upper, min_cv=cv_gate)
+        except Exception:
+            precheck = run_text_forensic_precheck(manuscript_text, doc_type=fmt_upper, min_cv=cv_gate)
+    else:
+        precheck = run_text_forensic_precheck(manuscript_text, doc_type=fmt_upper, min_cv=cv_gate)
+
     key_pool = _collect_key_pool(api_key)
     if provider.startswith("Deterministic") or not key_pool:
         note = "" if provider.startswith("Deterministic") else f"No API key supplied for {provider}; ran deterministic fallback"
-        return build_deterministic_fallback_report(title, fmt, mcq_stats, ai_cv, bool(syllabus_text.strip()), note)
+        return build_deterministic_fallback_report(
+            title, fmt, mcq_stats, ai_cv, bool(syllabus_text.strip()), note, precheck=precheck, manuscript_text=manuscript_text, syllabus_text=syllabus_text, docx_bytes=docx_bytes
+        )
 
     ms_context = prepare_manuscript_context(manuscript_text, max_chars=45000)
     syl_context = syllabus_text[:12000] if syllabus_text.strip() else "NO SYLLABUS PROVIDED."
@@ -1443,12 +1591,6 @@ def run_multi_provider_layer3_audit(
         },
         indent=2,
     )
-
-    _cfg = get_active_thresholds()
-    min_cv = float(_cfg.get("min_cv", 0.40))
-    fmt_upper = str(fmt).strip().upper()
-    cv_gate = min_cv if fmt_upper in ("SLM", "MODULE", "THEORY", "PPT", "DOCX") else 0.0
-    precheck = run_text_forensic_precheck(manuscript_text, doc_type=fmt_upper, min_cv=cv_gate)
     strict_core = build_strict_audit_prompt(fmt_upper, "", "", precheck, _cfg)
 
     system_instruction = f"""{strict_core}
@@ -1518,7 +1660,7 @@ Return ONLY valid JSON with these exact keys:
                 elif provider == "Anthropic (Claude)":
                     parsed = call_anthropic_rest(active_key, active_model, system_instruction, user_prompt)
                 else:
-                    return build_deterministic_fallback_report(title, fmt, mcq_stats, ai_cv, bool(syllabus_text.strip()))
+                    return build_deterministic_fallback_report(title, fmt, mcq_stats, ai_cv, bool(syllabus_text.strip()), precheck=precheck, manuscript_text=manuscript_text, syllabus_text=syllabus_text, docx_bytes=docx_bytes)
 
                 parsed = enforce_post_audit_gates(parsed, precheck)
                 parsed["ugc_plagiarism_level"] = "NOT RUN (Requires Institutional Similarity Tool)"
@@ -1726,14 +1868,19 @@ def _render_layer5_ui_panel(audit_res: dict, ms_bytes: bytes | None, ms_filename
                 subj_str = str(audit_res.get("subject") or "Academic Curriculum")
                 prompt_l5 = _l5_fixit_prompt(title_str, subj_str, ms_text or "", audit_res)
                 raw_json_str = None
-                for fn_name in ("call_active_llm_json", "run_llm_audit_call", "call_gemini_or_openai", "generate_audit_json"):
-                    fn_obj = globals().get(fn_name)
-                    if callable(fn_obj):
-                        try:
-                            raw_json_str = fn_obj(prompt_l5)
-                            break
-                        except Exception:
-                            pass
+                active_prov = st.session_state.get("l4_active_provider", "")
+                active_mod = st.session_state.get("l4_active_model", "")
+                active_k = st.session_state.get("l4_active_api_key", "")
+                sys_fixit = "You are an academic curriculum editor. Return strictly valid JSON with surgical remediation patches."
+                try:
+                    if active_k and active_prov == "Google Gemini":
+                        raw_json_str = call_gemini_rest(active_k, active_mod, sys_fixit, prompt_l5)
+                    elif active_k and active_prov == "OpenAI (ChatGPT)":
+                        raw_json_str = call_openai_rest(active_k, active_mod, sys_fixit, prompt_l5)
+                    elif active_k and active_prov == "Anthropic (Claude)":
+                        raw_json_str = call_anthropic_rest(active_k, active_mod, sys_fixit, prompt_l5)
+                except Exception:
+                    raw_json_str = None
                 import json as _json
                 payload = None
                 if isinstance(raw_json_str, dict):
@@ -2131,6 +2278,10 @@ def main():
     else:
         active_api_key = ""
 
+    st.session_state["l4_active_provider"] = selected_provider
+    st.session_state["l4_active_model"] = active_model_id
+    st.session_state["l4_active_api_key"] = active_api_key
+
     st.sidebar.divider()
 
     # 2. Destination Folder & Google Authentication
@@ -2213,7 +2364,10 @@ def main():
                 if f_id:
                     try:
                         b, ms_filename, _ = download_drive_file_bytes(drive_svc, f_id)
-                        ms_text, ms_df = extract_text_and_df_from_buffer(b, ms_filename)
+                        _raw_b = b.getvalue()
+                        st.session_state["_last_ms_bytes"] = _raw_b
+                        st.session_state["_last_ms_name"] = ms_filename
+                        ms_text, ms_df = extract_text_and_df_from_buffer(io.BytesIO(_raw_b), ms_filename)
                         st.info(f"Loaded Drive file **{ms_filename}** ({len(ms_text):,} characters).")
                     except Exception as exc:
                         st.error(f"Could not download Drive file: {exc}")
@@ -2234,6 +2388,7 @@ def main():
                 ai_cv = compute_ai_burstiness_cv(ms_text)
                 q_count_label = f" ({mcq_stats['total_questions']} questions)" if mcq_stats.get("total_questions") else ""
                 title = f"QA Report: {q_subject} {resolved_fmt}{q_count_label}"
+                _q_bytes = st.session_state.get("_last_ms_bytes") if str(ms_filename).lower().endswith(".docx") else None
                 audit_res = run_multi_provider_layer3_audit(
                     provider=selected_provider,
                     model_id=active_model_id,
@@ -2246,6 +2401,7 @@ def main():
                     syllabus_text=quick_syl_text,
                     mcq_stats=mcq_stats,
                     ai_cv=ai_cv,
+                    docx_bytes=_q_bytes,
                 )
                 docx_buf = build_layer3_docx_report(audit_res)
 
@@ -2606,7 +2762,9 @@ def main():
                     raise ValueError("Invalid Manuscript Google Drive URL.")
 
                 ms_buf, ms_fname, _ = download_drive_file_bytes(drive_svc, ms_file_id)
-                ms_text, ms_df = extract_text_and_df_from_buffer(ms_buf, ms_fname)
+                _raw_ms_bytes = ms_buf.getvalue()
+                ms_text, ms_df = extract_text_and_df_from_buffer(io.BytesIO(_raw_ms_bytes), ms_fname)
+                _batch_docx_bytes = _raw_ms_bytes if str(ms_fname).lower().endswith(".docx") else None
                 if not ms_text.strip():
                     raise ValueError(f"No readable text extracted from '{ms_fname}'.")
 
@@ -2641,6 +2799,7 @@ def main():
                     syllabus_text=effective_syl_text,
                     mcq_stats=mcq_stats,
                     ai_cv=ai_cv,
+                    docx_bytes=_batch_docx_bytes,
                 )
 
                 score = audit_dict.get("overall_score", 0)
