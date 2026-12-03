@@ -478,19 +478,24 @@ def load_master_tracker_tabs(sheets_svc, spreadsheet_id: str) -> list[str]:
     return [s["properties"]["title"] for s in meta.get("sheets", [])]
 
 
-def read_master_tracker_tab(sheets_svc, spreadsheet_id: str, tab_name: str) -> tuple[int, list[str], list[list[str]]]:
+def read_master_tracker_tab(sheets_svc, spreadsheet_id: str, tab_name: str, header_row_1idx: int | None = None) -> tuple[int, list[str], list[list[str]]]:
     safe_tab = tab_name.replace("'", "''")
     res = sheets_svc.spreadsheets().values().get(spreadsheetId=spreadsheet_id, range=f"'{safe_tab}'").execute()
     values = res.get("values", [])
     if not values:
         return 1, [], []
-    hdr_idx = 0
-    for i, row in enumerate(values[:10]):
-        joined = " ".join(str(c).lower() for c in row)
-        if any(k in joined for k in ("manuscript", "link", "url", "qa report", "subject", "unit", "topic")):
-            hdr_idx = i
-            break
-    raw_headers = [str(h).strip() or f"Col_{c+1}" for c, h in enumerate(values[hdr_idx])]
+    if header_row_1idx is not None and 1 <= int(header_row_1idx) <= len(values):
+        hdr_idx = int(header_row_1idx) - 1
+    else:
+        hdr_idx = 0
+        for i, row in enumerate(values[:15]):
+            joined = " ".join(str(c).lower() for c in row)
+            if any(k in joined for k in ("manuscript", "link", "url", "qa report", "subject", "unit", "topic")):
+                hdr_idx = i
+                break
+    max_cols = max(len(r) for r in values[hdr_idx:]) if values[hdr_idx:] else len(values[hdr_idx])
+    hdr_row_vals = values[hdr_idx]
+    raw_headers = [(str(hdr_row_vals[c]).strip() if c < len(hdr_row_vals) and str(hdr_row_vals[c]).strip() else f"Col_{c+1}") for c in range(max_cols)]
     data_rows = values[hdr_idx + 1 :]
     return hdr_idx + 1, raw_headers, data_rows
 
