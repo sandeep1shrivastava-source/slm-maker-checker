@@ -159,10 +159,30 @@ def download_drive_file_bytes(drive_svc, file_id: str) -> tuple[bytes, str]:
             name += ".pptx"
     else:
         req = drive_svc.files().get_media(fileId=file_id, supportsAllDrives=True)
-    downloader = MediaIoBaseDownload(buf, req)
-    done = False
-    while not done:
-        _, done = downloader.next_chunk()
+    try:
+        downloader = MediaIoBaseDownload(buf, req)
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+    except Exception as _dl_exc:
+        if "cannotDownloadFile" in str(_dl_exc) or "cannot be downloaded by the user" in str(_dl_exc):
+            try:
+                _docs_svc = build("docs", "v1", credentials=drive_svc._http.credentials)
+                _gdoc = _docs_svc.documents().get(documentId=file_id).execute()
+                _out_d = Document()
+                for _el in _gdoc.get("body", {}).get("content", []):
+                    _para = _el.get("paragraph")
+                    if _para:
+                        _ptxt = "".join(r.get("textRun", {}).get("content", "") for r in _para.get("elements", [])).strip()
+                        if _ptxt:
+                            _out_d.add_paragraph(_ptxt)
+                _fb_buf = io.BytesIO()
+                _out_d.save(_fb_buf)
+                _fb_name = name if name.lower().endswith(".docx") else f"{name}.docx"
+                return _fb_buf.getvalue(), _fb_name
+            except Exception:
+                raise _dl_exc
+        raise
     return buf.getvalue(), name
 
 
