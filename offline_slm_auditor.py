@@ -335,6 +335,8 @@ def run_deterministic_audit(
     body_only = "\n".join(p["text"] for p in paras if not any(p["text"] in r for r in ref_lines))
     in_text_cites = re.findall(r"\(([A-Z][a-zA-Z\-']+(?:\s+et\s+al\.)?),?\s*(\d{4})\)", body_only)
     uncited_refs = [f"{a} ({y})" for a, y in ref_authors if not re.search(rf"\b{re.escape(a)}\b.*?\b{y}\b", body_only)]
+    if ref_lines and not in_text_cites and not uncited_refs:
+        uncited_refs = [r[:55].rstrip(". ,") for r in ref_lines[:8]]
     p10_score = round(
         min(8.0, 3.0 + min(2.5, len(ref_lines) * 0.35) + (2.5 if len(in_text_cites) >= max(1, len(ref_authors) // 2) else 0.5)),
         1,
@@ -439,6 +441,14 @@ def run_deterministic_audit(
         "questions_count": q_count,
     }
 
+    if q_count > 0 and not has_answer_key:
+        critical_flags.append(f"Self-Assessment ({q_count} questions): Add explicit question numbering (1..{q_count}) and provide a Model Answer Key / Solution rubric.")
+    if ref_lines and len(in_text_cites) == 0:
+        critical_flags.append(f"Citations and References: All {len(ref_lines)} bibliography entries lack matching in-text citations (Author, Year) in body prose.")
+    if doc_data["image_count"] == 0 and doc_data["table_count"] == 0:
+        critical_flags.append("Visual Aids: Add at least 1-2 conceptual diagrams or comparison tables with numbered captions.")
+    if re.search(r"\n\s*\.", full_text):
+        critical_flags.append("Typography: Fix broken line-break punctuation where a period starts on a new line.")
     return AuditReport(
         manuscript_path=str(manuscript_path),
         baseline_path=str(baseline_path) if baseline_path else None,
