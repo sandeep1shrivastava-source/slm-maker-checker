@@ -2901,7 +2901,7 @@ def main():
                 effective_syl_text = global_syl_text
                 if "http" in str(row_syl_url) and (not effective_syl_text.strip() or not syl_precedence.startswith("Use Global")):
                     import re as _re_syl
-                    _syl_urls = _re_syl.findall(rf"https?://[{C}\s,;]+", str(row_syl_url))
+                    _syl_urls = _re_syl.findall(r"https?://[^\s,;]+", str(row_syl_url))
                     _merged_syl = []
                     for _u_idx, _s_url in enumerate(_syl_urls, 1):
                         s_id = extract_drive_id(_s_url)
@@ -2922,7 +2922,7 @@ def main():
                 )
                 ai_cv = compute_ai_burstiness_cv(ms_text)
                 if topic.strip().lower() in ("complete bank", "full content", "", "nan"):
-                    _uh = re.search(rf"(?im)((?:Unit{P}Chapter)\s+\d+[:\-\s]+[{C}\n]{{4,90}})", ms_text[:1200])
+                    _uh = re.search(r"(?im)((?:Unit|Chapter)\s+\d+[:\-\s]+[^\n]{4,90})", ms_text[:1200])
                     if _uh:
                         topic = _uh.group(1).strip()
                 q_count_label = f" ({mcq_stats['total_questions']} questions)" if mcq_stats.get("total_questions") else ""
