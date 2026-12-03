@@ -130,8 +130,11 @@ with tab_batch:
         if tracker_id:
             try:
                 tabs = load_master_tracker_tabs(sheets_svc, tracker_id)
-                selected_tab = st.selectbox("Select Worksheet Tab", tabs, key="l5_tracker_tab")
-                hdr_row_1idx, raw_headers, data_rows = read_master_tracker_tab(sheets_svc, tracker_id, selected_tab)
+                c_t1, c_t2 = st.columns([3, 1])
+                selected_tab = c_t1.selectbox("Select Worksheet Tab", tabs, key="l5_tracker_tab")
+                auto_hdr_1idx, _, _ = read_master_tracker_tab(sheets_svc, tracker_id, selected_tab)
+                chosen_hdr_1idx = int(c_t2.number_input("Header Row (1-based)", min_value=1, max_value=25, value=int(auto_hdr_1idx), key=f"l5_hdr_row_{selected_tab}"))
+                hdr_row_1idx, raw_headers, data_rows = read_master_tracker_tab(sheets_svc, tracker_id, selected_tab, header_row_1idx=chosen_hdr_1idx)
 
                 if not raw_headers or not data_rows:
                     st.warning("No data rows found in the selected sheet tab.")
@@ -198,19 +201,47 @@ with tab_batch:
                         })
 
                     if preview_records:
-                        df_prev = pd.DataFrame(preview_records)
-                        edited_df = st.data_editor(
-                            df_prev[["Select", "Sheet Row", "Subject", "Topic / Unit", "Layer-4 Status", "Gate Check"]],
-                            use_container_width=True,
-                            hide_index=True,
-                            disabled=["Sheet Row", "Subject", "Topic / Unit", "Layer-4 Status", "Gate Check"],
-                            key="l5_batch_editor",
-                        )
-                        selected_rows = [
-                            preview_records[i]
-                            for i, sel in enumerate(edited_df["Select"].tolist())
-                            if sel and preview_records[i]["Gate Check"].startswith("READY")
+                        all_subjs = ["All Subjects"] + sorted({r["Subject"] for r in preview_records if r["Subject"]})
+                        all_gates = ["All Rows", "READY Only", "LOCKED Only"]
+                        cf1, cf2, cf3, cf4 = st.columns([2, 1.5, 1, 1])
+                        f_subj = cf1.selectbox("Filter by Subject", all_subjs, key="l5_f_subj")
+                        f_gate = cf2.selectbox("Filter by Gate Status", all_gates, index=1, key="l5_f_gate")
+                        min_r = min(r["Sheet Row"] for r in preview_records)
+                        max_r = max(r["Sheet Row"] for r in preview_records)
+                        r_from = int(cf3.number_input("From Row", min_value=min_r, max_value=max_r, value=min_r, key="l5_r_from"))
+                        r_to = int(cf4.number_input("To Row", min_value=min_r, max_value=max_r, value=max_r, key="l5_r_to"))
+                        filtered_records = [
+                            r for r in preview_records
+                            if (f_subj == "All Subjects" or r["Subject"] == f_subj)
+                            and (f_gate == "All Rows" or (f_gate == "READY Only" and r["Gate Check"].startswith("READY")) or (f_gate == "LOCKED Only" and not r["Gate Check"].startswith("READY")))
+                            and (r_from <= r["Sheet Row"] <= r_to)
                         ]
+                        cb1, cb2, _ = st.columns([1, 1, 4])
+                        if cb1.button("Select All Filtered", key="l5_sel_all"):
+                            st.session_state["l5_bulk_sel"] = True
+                        if cb2.button("Deselect All", key="l5_desel_all"):
+                            st.session_state["l5_bulk_sel"] = False
+                        bulk_override = st.session_state.get("l5_bulk_sel", None)
+                        if bulk_override is not None:
+                            for r in filtered_records:
+                                r["Select"] = bool(bulk_override and r["Gate Check"].startswith("READY"))
+                        if not filtered_records:
+                            st.info("No rows match the active filter. Change Filter by Gate Status to 'All Rows' to inspect locked rows.")
+                            selected_rows = []
+                        else:
+                            df_prev = pd.DataFrame(filtered_records)
+                            edited_df = st.data_editor(
+                                df_prev[["Select", "Sheet Row", "Subject", "Topic / Unit", "Layer-4 Status", "Gate Check"]],
+                                use_container_width=True,
+                                hide_index=True,
+                                disabled=["Sheet Row", "Subject", "Topic / Unit", "Layer-4 Status", "Gate Check"],
+                                key=f"l5_batch_editor_{f_subj}_{f_gate}_{r_from}_{r_to}_{bulk_override}",
+                            )
+                            selected_rows = [
+                                filtered_records[i]
+                                for i, sel in enumerate(edited_df["Select"].tolist())
+                                if sel and filtered_records[i]["Gate Check"].startswith("READY")
+                            ]
                         st.caption(f"{len(selected_rows)} gate-verified row(s) selected for batch Layer-5 execution.")
                         if not target_folder_id:
                             st.warning("Paste a Destination Google Drive Root Folder URL in the left sidebar so updated manuscripts can be saved and linked in the next columns of the sheet.")
