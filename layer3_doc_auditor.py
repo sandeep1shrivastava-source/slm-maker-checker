@@ -1420,6 +1420,12 @@ def _legacy_build_deterministic_fallback_report(
 def _compute_deterministic_syllabus_map(syllabus_text: str, target_text: str, is_mcq: bool = False):
     import re as _re
     _skip = {'learning objectives', 'objectives', 'structure', 'course structure', 'syllabus', 'contents', 'references', 'recommended books', 'textbooks'}
+    _um = _re.search(r"\b(?:Unit|Chapter)\s+(\d+)\b", target_text[:1200], _re.I)
+    if _um:
+        _un = _um.group(1)
+        _sc = _re.search(rf"(?is)(?:Unit|Chapter)\s+{_un}\b[:\-\s].*?(?=\n(?:Unit|Chapter)\s+(?!{_un}\b)\d+\b|$)", syllabus_text)
+        if _sc and len(_sc.group(0)) >= 80:
+            syllabus_text = _sc.group(0)
     _raw = [ln.strip(' -*\t•') for ln in syllabus_text.splitlines() if len(ln.strip()) >= 6]
     _lines = [ln for ln in _raw if ln.lower().rstrip(':') not in _skip and not ln.lower().startswith(('course', 'subject', 'credit', 'semester', 'total', 'page'))][:30]
     _low = target_text.lower()
@@ -3078,6 +3084,11 @@ def main():
                     docx_bytes=_batch_docx_bytes,
                 )
 
+                if topic.strip().lower() in ("complete bank", "full content", "", "nan"):
+                    _uh = re.search(r"(?im)((?:Unit|Chapter)\s+\d+[:\-\s]+[\n]{4,90})", ms_text[:1200])
+                    if _uh:
+                        topic = _uh.group(1).strip()
+                        audit_dict["manuscript_title"] = topic
                 score = audit_dict.get("overall_score", 0)
                 docx_buf = build_layer3_docx_report(audit_dict)
 
