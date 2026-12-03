@@ -2766,9 +2766,9 @@ def main():
         index=guess_col(["subject", "course", "paper"], allow_none=True),
     )
 
-    lower_headers = [h.lower() for h in raw_headers]
+    lower_headers = [" ".join(str(h).lower().replace("_", " ").split()) for h in raw_headers]
     write_new_headers = False
-    _link_candidates = ["qa report link", "layer4_report_1_link", "layer4 report 1 link", "report link"]
+    _link_candidates = ["qa report link", "layer 4 report 1 link", "layer4 report 1 link", "report link", "review report link"]
     _matched_link = next((c for c in _link_candidates if c in lower_headers), None)
     if _matched_link:
         link_col_0idx = lower_headers.index(_matched_link)
@@ -2778,7 +2778,7 @@ def main():
         existing_link_col = None
         write_new_headers = True
 
-    _status_candidates = ["audit status", "lifecycle_stage", "lifecycle stage", "final_signoff_status"]
+    _status_candidates = ["audit status", "final signoff status", "lifecycle stage", "review status"]
     _matched_status = next((c for c in _status_candidates if c in lower_headers), None)
     if _matched_status:
         status_col_0idx = lower_headers.index(_matched_status)
@@ -3119,7 +3119,11 @@ def main():
                 )
 
             except Exception as row_exc:
-                err_msg = f"Error: {str(row_exc)[:180]}"
+                _raw_e = str(row_exc)
+                if "cannot be downloaded by the user" in _raw_e or "cannotDownloadFile" in _raw_e:
+                    err_msg = "Skipped: Owner disabled download on Drive file"
+                else:
+                    err_msg = f"Error: {_raw_e[:180]}"
                 if step_i == 1:
                     st.error(f"Row {sheet_row} failed: {row_exc}")
                 out_ws.cell(row=sheet_row, column=status_col_0idx + 1, value=err_msg)
