@@ -2614,16 +2614,20 @@ def main():
 
     lower_headers = [h.lower() for h in raw_headers]
     write_new_headers = False
-    if "qa report link" in lower_headers:
-        link_col_0idx = lower_headers.index("qa report link")
+    _link_candidates = ["qa report link", "layer4_report_1_link", "layer4 report 1 link", "report link"]
+    _matched_link = next((c for c in _link_candidates if c in lower_headers), None)
+    if _matched_link:
+        link_col_0idx = lower_headers.index(_matched_link)
         existing_link_col = raw_headers[link_col_0idx]
     else:
         link_col_0idx = len(raw_headers)
         existing_link_col = None
         write_new_headers = True
 
-    if "audit status" in lower_headers:
-        status_col_0idx = lower_headers.index("audit status")
+    _status_candidates = ["audit status", "lifecycle_stage", "lifecycle stage", "final_signoff_status"]
+    _matched_status = next((c for c in _status_candidates if c in lower_headers), None)
+    if _matched_status:
+        status_col_0idx = lower_headers.index(_matched_status)
     else:
         status_col_0idx = link_col_0idx + 1
         write_new_headers = True
@@ -2691,12 +2695,30 @@ def main():
     if hide_audited:
         work_df = work_df[~work_df["_existing_report"].str.startswith("http")]
 
-    _min_sr = int(work_df["_sheet_row"].min()) if not work_df.empty else 2
-    _max_sr = int(work_df["_sheet_row"].max()) if not work_df.empty else 2
-    start_sheet_row = int(c_r1.number_input("From Sheet Row:", min_value=2, max_value=max(2, _max_sr), value=_min_sr, step=1))
-    end_sheet_row = int(c_r2.number_input("To Sheet Row:", min_value=start_sheet_row, max_value=max(start_sheet_row, _max_sr), value=min(max(start_sheet_row, _max_sr), start_sheet_row + 99), step=1))
+    _all_min_sr = int(raw_df["_sheet_row"].min()) if not raw_df.empty else 2
+    _all_max_sr = int(raw_df["_sheet_row"].max()) if not raw_df.empty else 2
+    if "batch_start_row" not in st.session_state:
+        st.session_state["batch_start_row"] = _all_min_sr
+    if "batch_end_row" not in st.session_state:
+        st.session_state["batch_end_row"] = min(_all_max_sr, _all_min_sr + 99)
+    c_next, c_reset = st.columns([2, 2])
+    if c_next.button("⏭️ Select Next 100 Rows (+100)", use_container_width=True):
+        _nxt_s = min(_all_max_sr, int(st.session_state["batch_end_row"]) + 1)
+        st.session_state["batch_start_row"] = _nxt_s
+        st.session_state["batch_end_row"] = min(_all_max_sr, _nxt_s + 99)
+        st.rerun()
+    if c_reset.button("⏮️ Reset to First 100 Rows", use_container_width=True):
+        st.session_state["batch_start_row"] = _all_min_sr
+        st.session_state["batch_end_row"] = min(_all_max_sr, _all_min_sr + 99)
+        st.rerun()
+    _cur_s = max(2, min(_all_max_sr, int(st.session_state["batch_start_row"])))
+    _cur_e = max(_cur_s, min(_all_max_sr, int(st.session_state["batch_end_row"])))
+    start_sheet_row = int(c_r1.number_input("From Sheet Row:", min_value=2, max_value=max(2, _all_max_sr), value=_cur_s, step=1))
+    end_sheet_row = int(c_r2.number_input("To Sheet Row:", min_value=start_sheet_row, max_value=max(start_sheet_row, _all_max_sr), value=max(start_sheet_row, _cur_e), step=1))
+    st.session_state["batch_start_row"] = start_sheet_row
+    st.session_state["batch_end_row"] = end_sheet_row
     work_df = work_df[(work_df["_sheet_row"] >= start_sheet_row) & (work_df["_sheet_row"] <= end_sheet_row)].copy()
-    max_rows = int(c_cap.slider("Max rows per click:", min_value=1, max_value=100, value=min(50, max(1, len(work_df)))))
+    max_rows = int(c_cap.slider("Max rows per click:", min_value=1, max_value=100, value=min(100, max(1, len(work_df)))))
     work_df = work_df.head(max_rows).copy()
 
     if work_df.empty:
@@ -2861,6 +2883,8 @@ def main():
                     pass
 
                 if tracker["is_live_gsheet"]:
+                    import time as _t_sync
+                    _t_sync.sleep(1.05)
                     sync_live_sheet_row(
                         sheets_svc=sheets_svc,
                         spreadsheet_id=tracker["id"],
@@ -2887,7 +2911,9 @@ def main():
                 )
 
             except Exception as row_exc:
-                err_msg = f"Error: {str(row_exc)[:120]}"
+                err_msg = f"Error: {str(row_exc)[:180]}"
+                if step_i == 1:
+                    st.error(f"Row {sheet_row} failed: {row_exc}")
                 out_ws.cell(row=sheet_row, column=status_col_0idx + 1, value=err_msg)
                 if tracker["is_live_gsheet"]:
                     try:
