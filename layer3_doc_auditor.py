@@ -2788,6 +2788,7 @@ def main():
 
         total_to_run = len(selected_indices)
         for step_i, q_idx in enumerate(selected_indices, start=1):
+            report_drive_link = ""
             row_ui = edited_queue.loc[q_idx]
             row_syl_url = queue_display.loc[q_idx, "_syl_link"]
             sheet_row = int(row_ui["Sheet Row"])
