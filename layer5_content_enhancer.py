@@ -438,9 +438,10 @@ def _sanitize_xml_obj(obj):
 def resolve_clean_unit_title(raw_topic: str, ch_txt: str, filename: str = "") -> str:
     t = str(raw_topic or "").strip()
     generic = {"full content", "slm", "mcq", "mcqs", "qb", "question bank", "ppt", "unit", "chapter", "module", ""}
-    if t.lower() not in generic and len(t) >= 4:
+    is_placeholder = (t.lower() in generic) or bool(re.match(r"^(row|unit|chapter|module)[_\-\s]*\d+$", t, re.I)) or len(t) < 4
+    if not is_placeholder:
         return t
-    for ln in (ch_txt or "").splitlines():
+    for ln in (ch_txt or "").splitlines()[:25]:
         s = ln.strip()
         if re.match(r"^(Unit|Chapter|Module)\s*\d+\s*[:\-]\s*.+", s, re.I) and len(s) <= 140:
             return s
@@ -456,31 +457,18 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     clean_title = resolve_clean_unit_title(title, ch_txt)
     raw_lines = [ln.strip() for ln in (ch_txt or "").splitlines() if ln.strip()]
 
-    # Skip the top Structure / Learning Objectives TOC block so headings are only parsed from actual body sections
-    lines = []
-    in_toc = False
-    for ln in raw_lines:
-        if re.match(r"^(?:Structure|Learning Objectives)\b", ln, re.I) and len(ln) <= 40:
-            in_toc = True
-            continue
-        if in_toc:
-            # Body starts when a numbered section is followed by prose or appears after 12.7 References in TOC
-            if re.match(r"^\d+\.\d+\s+.+", ln) and len(lines) > 0:
-                in_toc = False
-                lines.append(ln)
-            elif re.match(r"^\d+\.7\s+References\b", ln, re.I):
-                in_toc = False
-            continue
-        lines.append(ln)
-    if len(lines) < 20:
-        lines = raw_lines
+    # Locate the last occurrence of Self-Assessment Questions so body paragraphs never include SAQs or References
+    saq_start_idx = -1
+    for idx_l, ln in enumerate(raw_lines):
+        if re.search(r"Self[- ]Assessment\s+Questions|Check\s+Your\s+Progress|Review\s+Questions", ln, re.I) and len(ln) <= 95:
+            saq_start_idx = idx_l
 
-    # Build section-indexed paragraphs (only sections that have real body paragraphs)
+    content_lines = raw_lines[:saq_start_idx] if saq_start_idx > 0 else raw_lines
+
+    # Build section-indexed paragraphs: only sections with actual body prose are kept (automatically ignores TOC lines)
     sections = []
     cur_sec = {"id": "0", "title": clean_title, "paras": []}
-    for ln in lines:
-        if re.search(r"Self[- ]Assessment\s+Questions|Check\s+Your\s+Progress|Review\s+Questions", ln, re.I) and len(ln) <= 95:
-            break
+    for ln in content_lines:
         m_h = re.match(r"^(\d+\.\d+(?:\.\d+)?)\s+(.+)", ln)
         if m_h:
             if cur_sec["paras"]:
@@ -493,12 +481,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
 
     body_paras = [p_txt for s in sections for p_txt in s["paras"]]
 
-    # 1. Extract real Self-Assessment Questions from the LAST occurrence of Self-Assessment Questions (ignoring TOC)
-    saq_start_idx = -1
-    for idx_l, ln in enumerate(raw_lines):
-        if re.search(r"Self[- ]Assessment\s+Questions|Check\s+Your\s+Progress|Review\s+Questions", ln, re.I) and len(ln) <= 95:
-            saq_start_idx = idx_l
-
+    # 1. Extract all Self-Assessment Questions and match each to distinct relevant prose paragraphs
     saq_qs = []
     if saq_start_idx >= 0:
         for ln in raw_lines[saq_start_idx + 1:]:
@@ -510,7 +493,11 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
             elif ln.endswith("?") and len(ln) >= 15:
                 saq_qs.append(ln)
 
-    stop_w = {"what", "discuss", "explain", "describe", "define", "role", "between", "their", "which", "these", "include", "context", "various", "areas", "aided", "using", "information", "product", "management", "major", "principles", "importance", "distinguish", "suitable", "examples", "modern", "reference", "requirements"}
+    stop_w = {
+        "what", "discuss", "explain", "describe", "define", "role", "between", "their", "which", "these",
+        "include", "context", "various", "areas", "aided", "using", "information", "product", "management",
+        "major", "principles", "importance", "distinguish", "suitable", "examples", "modern", "reference", "requirements"
+    }
     used_paras = set()
     cyp_list = []
     for idx_q, q_txt in enumerate(saq_qs[:8]):
@@ -538,7 +525,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
             ans_txt = " ".join(s_obj["paras"][:2])[:520]
             cyp_list.append({"question": f"Explain the core concepts and strategic applications of {s_obj['id']} {s_obj['title']}.", "answer": ans_txt})
 
-    # 2. Extract existing Keywords + clean, non-duplicate sub-concepts with real prose definitions
+    # 2. Extract existing Keywords + distinct sub-concepts with non-overlapping prose definitions (up to 12 terms)
     glossary, seen_terms, in_kw = [], set(), False
     for ln in raw_lines:
         if re.search(r"^\d+\.\d+\s+Keywords\b", ln, re.I):
@@ -580,14 +567,14 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
             used_defs.add(best_p[:80])
             glossary.append({"term": cand, "definition": best_p[:260]})
 
-    # 3. Extract ALL Bibliography Author-Year citations (supports both "1." and "[1]" prefixes + Unicode/institutional authors)
+    # 3. Extract ALL Bibliography Author-Year citations (handles "1.", "[1]", Unicode names, and institutional authors)
     citations, in_ref = [], False
     for ln in raw_lines:
         if re.search(r"^\d+\.\d+\s+(?:References|Bibliography)\b", ln, re.I):
             in_ref = True
             continue
         if in_ref:
-            m_ay = re.match(r"^(?:\[?\d+\]?[\).\s]+)?([^\(\d]{3,95}?)\s*\((\d{4})\)", ln)
+            m_ay = re.match(r"^(?:\[?\d+\]?[\).\s]+)?([^\(\d]{3,180}?)\s*\((\d{4})\)", ln)
             if m_ay:
                 raw_auth = m_ay.group(1).strip().rstrip(".,& ")
                 yr = m_ay.group(2)
@@ -620,7 +607,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     ]
     return {
         "clean_title": clean_title,
-        "executive_summary": f"Deterministic UGC remediation completed for {clean_title} ({subject}): resolved structural gaps from Layer-4 Audit v1 ({r1_parsed.get('overall_score', '77%')}) by adding a complete Model Answer Key, expanding domain keywords, inserting Table 1 with numbered caption, and linking in-text citations.",
+        "executive_summary": f"Deterministic UGC remediation completed for {clean_title} ({subject}): resolved structural gaps from Layer-4 Audit v1 ({r1_parsed.get('overall_score', '75%')}) by adding a complete Model Answer Key, expanding domain keywords, inserting Table 1 with numbered caption, and linking in-text citations.",
         "prose_rewrites": [{"section": clean_title, "issue": fx, "original_excerpt": "", "revised_text": fx} for fx in fixes_clean],
         "cyp_questions": cyp_list,
         "glossary_terms": glossary,
