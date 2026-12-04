@@ -479,6 +479,8 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     sections = []
     cur_sec = {"id": "0", "title": clean_title, "paras": []}
     for ln in lines:
+        if re.search(r"Self[- ]Assessment\s+Questions|Check\s+Your\s+Progress|Review\s+Questions", ln, re.I) and len(ln) <= 95:
+            break
         m_h = re.match(r"^(\d+\.\d+(?:\.\d+)?)\s+(.+)", ln)
         if m_h:
             if cur_sec["paras"]:
