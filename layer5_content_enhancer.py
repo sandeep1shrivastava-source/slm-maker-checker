@@ -454,15 +454,34 @@ def resolve_clean_unit_title(raw_topic: str, ch_txt: str, filename: str = "") ->
 
 def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: str, r1_parsed: dict) -> dict:
     clean_title = resolve_clean_unit_title(title, ch_txt)
-    lines = [ln.strip() for ln in (ch_txt or "").splitlines() if ln.strip()]
+    raw_lines = [ln.strip() for ln in (ch_txt or "").splitlines() if ln.strip()]
 
-    # Build section-indexed paragraphs so every SAQ and glossary term matches its exact section
+    # Skip the top Structure / Learning Objectives TOC block so headings are only parsed from actual body sections
+    lines = []
+    in_toc = False
+    for ln in raw_lines:
+        if re.match(r"^(?:Structure|Learning Objectives)\b", ln, re.I) and len(ln) <= 40:
+            in_toc = True
+            continue
+        if in_toc:
+            # Body starts when a numbered section is followed by prose or appears after 12.7 References in TOC
+            if re.match(r"^\d+\.\d+\s+.+", ln) and len(lines) > 0:
+                in_toc = False
+                lines.append(ln)
+            elif re.match(r"^\d+\.7\s+References\b", ln, re.I):
+                in_toc = False
+            continue
+        lines.append(ln)
+    if len(lines) < 20:
+        lines = raw_lines
+
+    # Build section-indexed paragraphs (only sections that have real body paragraphs)
     sections = []
     cur_sec = {"id": "0", "title": clean_title, "paras": []}
     for ln in lines:
         m_h = re.match(r"^(\d+\.\d+(?:\.\d+)?)\s+(.+)", ln)
         if m_h:
-            if cur_sec["paras"] or cur_sec["id"] != "0":
+            if cur_sec["paras"]:
                 sections.append(cur_sec)
             cur_sec = {"id": m_h.group(1), "title": m_h.group(2).strip(), "paras": []}
         elif len(ln) >= 100 and not ln.endswith("?") and not re.match(r"^(?:\[?\d+\]?[\).\s]+)[A-Z][a-z]+,", ln):
@@ -472,13 +491,15 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
 
     body_paras = [p_txt for s in sections for p_txt in s["paras"]]
 
-    # 1. Extract real Self-Assessment Questions (handles "13.6 Self-Assessment Questions (Subjective)")
-    saq_qs, in_saq = [], False
-    for ln in lines:
+    # 1. Extract real Self-Assessment Questions from the LAST occurrence of Self-Assessment Questions (ignoring TOC)
+    saq_start_idx = -1
+    for idx_l, ln in enumerate(raw_lines):
         if re.search(r"Self[- ]Assessment\s+Questions|Check\s+Your\s+Progress|Review\s+Questions", ln, re.I) and len(ln) <= 95:
-            in_saq = True
-            continue
-        if in_saq:
+            saq_start_idx = idx_l
+
+    saq_qs = []
+    if saq_start_idx >= 0:
+        for ln in raw_lines[saq_start_idx + 1:]:
             if re.match(r"^(?:\d+\.\d+\s+)?(?:References|Bibliography|Further Reading|Glossary|Keywords)\b", ln, re.I):
                 break
             m_q = re.match(r"^(\d+)[\).\:]\s*(.+)", ln)
@@ -512,17 +533,17 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     if not cyp_list:
         main_secs = [s for s in sections if not any(k in s["title"].lower() for k in ("summary", "keyword", "reference", "self-assessment"))][:4]
         for s_obj in main_secs:
-            ans_txt = " ".join(s_obj["paras"][:2])[:520] if s_obj["paras"] else f"Structured analytical overview of {s_obj['title']}."
+            ans_txt = " ".join(s_obj["paras"][:2])[:520]
             cyp_list.append({"question": f"Explain the core concepts and strategic applications of {s_obj['id']} {s_obj['title']}.", "answer": ans_txt})
 
-    # 2. Extract existing Keywords + clean short sub-concepts with distinct section definitions
+    # 2. Extract existing Keywords + clean, non-duplicate sub-concepts with real prose definitions
     glossary, seen_terms, in_kw = [], set(), False
-    for ln in lines:
-        if re.search(r"^(?:\d+\.\d+\s+)?Keywords\b", ln, re.I):
+    for ln in raw_lines:
+        if re.search(r"^\d+\.\d+\s+Keywords\b", ln, re.I):
             in_kw = True
             continue
         if in_kw:
-            if re.match(r"^(?:\d+\.\d+\s+)?(?:Self[- ]Assessment|References|Summary)\b", ln, re.I):
+            if re.match(r"^\d+\.\d+\s+(?:Self[- ]Assessment|References|Summary)\b", ln, re.I):
                 in_kw = False
                 continue
             m_kw = re.match(r"^(?:\d+[\).]\s*)?([^:]{3,65}):\s*(?:is\s+)?(.{12,})", ln, re.I)
@@ -544,20 +565,23 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
         for cand in parts:
             if len(glossary) >= 12:
                 break
-            if cand.lower() in seen_terms or cand.lower() in ("concept", "principles", "applications", "benefits", "limitations", "challenges", "characteristics"):
+            c_low = cand.lower()
+            if c_low in seen_terms or any(c_low in st or st in c_low for st in seen_terms):
                 continue
-            seen_terms.add(cand.lower())
-            cand_toks = [w for w in cand.lower().split() if len(w) >= 4]
+            if c_low in ("concept", "principles", "applications", "benefits", "limitations", "challenges", "characteristics"):
+                continue
+            seen_terms.add(c_low)
+            cand_toks = [w for w in c_low.split() if len(w) >= 4]
             best_p = next((p_txt for p_txt in s_obj["paras"] if p_txt[:80] not in used_defs and any(w in p_txt.lower() for w in cand_toks)), "")
             if not best_p:
-                best_p = next((p_txt for p_txt in s_obj["paras"] if p_txt[:80] not in used_defs), (s_obj["paras"][0] if s_obj["paras"] else f"Core analytical concept in {clean_title}."))
+                best_p = next((p_txt for p_txt in s_obj["paras"] if p_txt[:80] not in used_defs), s_obj["paras"][0])
             used_defs.add(best_p[:80])
             glossary.append({"term": cand, "definition": best_p[:260]})
 
-    # 3. Extract ALL Bibliography Author-Year citations (supports both "1." and "[1]" prefixes + institutional authors)
+    # 3. Extract ALL Bibliography Author-Year citations (supports both "1." and "[1]" prefixes + Unicode/institutional authors)
     citations, in_ref = [], False
-    for ln in lines:
-        if re.search(r"^(?:\d+\.\d+\s+)?(?:References|Bibliography)\b", ln, re.I):
+    for ln in raw_lines:
+        if re.search(r"^\d+\.\d+\s+(?:References|Bibliography)\b", ln, re.I):
             in_ref = True
             continue
         if in_ref:
@@ -578,12 +602,12 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
                 if auth and len(auth) <= 35:
                     citations.append(f"({auth}, {yr})")
 
-    # 4. Build Table 1 rows from main subsections
+    # 4. Build Table 1 rows from real body sections
     table_rows = []
     for s_obj in sections:
         if any(k in s_obj["title"].lower() for k in ("summary", "keyword", "reference", "self-assessment")):
             continue
-        rel_p = s_obj["paras"][0][:190] if s_obj["paras"] else f"Core analytical principles of {s_obj['title']}."
+        rel_p = s_obj["paras"][0][:190]
         table_rows.append([s_obj["id"], s_obj["title"], rel_p])
 
     fixes_clean = [
@@ -594,7 +618,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     ]
     return {
         "clean_title": clean_title,
-        "executive_summary": f"Deterministic UGC remediation completed for {clean_title} ({subject}): resolved structural gaps from Layer-4 Audit v1 ({r1_parsed.get('overall_score', '73%')}) by adding a complete Model Answer Key, expanding domain keywords, inserting Table 1 with numbered caption, and linking in-text citations.",
+        "executive_summary": f"Deterministic UGC remediation completed for {clean_title} ({subject}): resolved structural gaps from Layer-4 Audit v1 ({r1_parsed.get('overall_score', '77%')}) by adding a complete Model Answer Key, expanding domain keywords, inserting Table 1 with numbered caption, and linking in-text citations.",
         "prose_rewrites": [{"section": clean_title, "issue": fx, "original_excerpt": "", "revised_text": fx} for fx in fixes_clean],
         "cyp_questions": cyp_list,
         "glossary_terms": glossary,
