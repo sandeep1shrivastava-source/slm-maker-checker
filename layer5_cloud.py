@@ -453,15 +453,34 @@ def sanitize_drive_name(name: str, fallback: str = "General") -> str:
     return cleaned[:90] or fallback
 
 
+_DRIVE_FOLDER_CACHE: dict[tuple[str, str], str] = {}
+
+def _exec_drive_retry(req_fn, retries: int = 4):
+    import time as _tm
+    last_e = None
+    for att in range(retries):
+        try:
+            return req_fn().execute(num_retries=3)
+        except Exception as exc:
+            last_e = exc
+            if att < retries - 1:
+                _tm.sleep(1.5 * (2 ** att))
+    raise last_e
+
 def get_or_create_drive_subfolder(drive_svc, parent_id: str, folder_name: str) -> str:
     safe_name = sanitize_drive_name(folder_name, "General")
+    cache_key = (parent_id, safe_name)
+    if cache_key in _DRIVE_FOLDER_CACHE:
+        return _DRIVE_FOLDER_CACHE[cache_key]
     q = f"name = '{safe_name.replace(chr(39), chr(92) + chr(39))}' and '{parent_id}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false"
-    res = drive_svc.files().list(q=q, fields="files(id,name)", supportsAllDrives=True, includeItemsFromAllDrives=True).execute()
+    res = _exec_drive_retry(lambda: drive_svc.files().list(q=q, fields="files(id,name)", supportsAllDrives=True, includeItemsFromAllDrives=True))
     files = res.get("files", [])
     if files:
+        _DRIVE_FOLDER_CACHE[cache_key] = files[0]["id"]
         return files[0]["id"]
     meta = {"name": safe_name, "mimeType": "application/vnd.google-apps.folder", "parents": [parent_id]}
-    created = drive_svc.files().create(body=meta, fields="id", supportsAllDrives=True).execute()
+    created = _exec_drive_retry(lambda: drive_svc.files().create(body=meta, fields="id", supportsAllDrives=True))
+    _DRIVE_FOLDER_CACHE[cache_key] = created["id"]
     return created["id"]
 
 
@@ -470,7 +489,7 @@ def upload_to_drive_hierarchy(drive_svc, root_folder_id: str, hierarchy_parts: l
     for part in hierarchy_parts:
         if str(part or "").strip():
             curr_parent = get_or_create_drive_subfolder(drive_svc, curr_parent, str(part))
-    return upload_file_to_drive(drive_svc, curr_parent, sanitize_drive_name(filename, "Layer5_Output.docx"), file_bytes, mime_type)
+    return _exec_drive_retry(lambda: drive_svc.files().create(body={"name": sanitize_drive_name(filename, "Layer5_Output.docx"), "parents": [curr_parent]}, media_body=MediaIoBaseUpload(io.BytesIO(file_bytes), mimetype=mime_type, resumable=True), fields="id,webViewLink", supportsAllDrives=True)).get("webViewLink") or upload_file_to_drive(drive_svc, curr_parent, sanitize_drive_name(filename, "Layer5_Output.docx"), file_bytes, mime_type)
 
 
 def load_master_tracker_tabs(sheets_svc, spreadsheet_id: str) -> list[str]:
