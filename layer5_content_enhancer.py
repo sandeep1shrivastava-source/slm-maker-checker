@@ -2,6 +2,15 @@ import io, json, re
 import openpyxl
 from docx import Document
 
+
+def _deterministic_rephrase_where_when(q_txt: str) -> str:
+    s = str(q_txt or "").strip()
+    if re.match(r"^Where\b", s, re.I):
+        return re.sub(r"^Where\b\s*(?:is|are|does|do|can|should|would)?\s*", "Which context or scenario best describes where ", s, count=1, flags=re.I)
+    if re.match(r"^When\b", s, re.I):
+        return re.sub(r"^When\b\s*(?:is|are|does|do|can|should|would)?\s*", "Which condition or stage best indicates when ", s, count=1, flags=re.I)
+    return s
+
 def auto_clean_mcq_workbook(source, audit_res: dict | None = None, llm_rephrase_fn=None) -> tuple[bytes, dict]:
     """
     Deterministic + optional LLM-assisted Layer-5 surgical remediator for MCQ Excel workbooks.

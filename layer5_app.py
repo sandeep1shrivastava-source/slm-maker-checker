@@ -327,7 +327,40 @@ with tab_batch:
                                             # Populate Model Answer Key on Subjective sheet if present and missing answers
                                             subj_sheets = [s for s in wb.sheetnames if "subjective" in s.lower()]
                                             try:
-                                              if subj_sheets and not ai_provider.startswith("Deterministic"):
+                                              if subj_sheets and ai_provider.startswith("Deterministic"):
+                                                ws_sub = wb[subj_sheets[0]]
+                                                s_hdrs = [str(ws_sub.cell(1, c).value or "").strip().lower() for c in range(1, ws_sub.max_column + 1)]
+                                                if "question" in s_hdrs and not any("answer" in h or "solution" in h for h in s_hdrs):
+                                                    q_c = s_hdrs.index("question") + 1
+                                                    sr_c = (s_hdrs.index("sr. no.") + 1) if "sr. no." in s_hdrs else 1
+                                                    sp_c = next((i + 1 for i, h in enumerate(s_hdrs) if "subpoint" in h or "topic" in h), None)
+                                                    ans_c = ws_sub.max_column + 1
+                                                    ws_sub.cell(1, ans_c, value="Model Answer / Key Points")
+                                                    ws_log_ref = wb["Audit_Change_Log"] if "Audit_Change_Log" in wb.sheetnames else None
+                                                    mcq_lookup = {}
+                                                    for ms_n in [s for s in wb.sheetnames if "mcq" in s.lower()]:
+                                                        ws_m = wb[ms_n]
+                                                        mh = [str(ws_m.cell(1, c).value or "").strip().lower() for c in range(1, ws_m.max_column + 1)]
+                                                        msp_c = next((i + 1 for i, h in enumerate(mh) if "subpoint" in h), None)
+                                                        mans_c = next((i + 1 for i, h in enumerate(mh) if "correct answer" in h), None)
+                                                        if msp_c and mans_c:
+                                                            for mr in range(2, ws_m.max_row + 1):
+                                                                sp_k = str(ws_m.cell(mr, msp_c).value or "").strip()[:12].lower()
+                                                                av = str(ws_m.cell(mr, mans_c).value or "").strip()
+                                                                if sp_k and av:
+                                                                    mcq_lookup.setdefault(sp_k, []).append(av)
+                                                    for r_i in range(2, ws_sub.max_row + 1):
+                                                        q_val = str(ws_sub.cell(r_i, q_c).value or "").strip()
+                                                        if not q_val:
+                                                            continue
+                                                        sp_val = str(ws_sub.cell(r_i, sp_c).value or "").strip() if sp_c else ""
+                                                        pts = mcq_lookup.get(sp_val[:12].lower(), [])[:3]
+                                                        ma_txt = f"Key Points ({sp_val}): " + "; ".join(pts) if pts else f"Structured UGC Rubric Answer covering {sp_val or q_val[:60]}: (1) Core definition & framework; (2) Analytical mechanism; (3) Practical business application."
+                                                        ws_sub.cell(r_i, ans_c, value=ma_txt)
+                                                        stats["metadata_realigned"] = stats.get("metadata_realigned", 0) + 1
+                                                        if ws_log_ref is not None:
+                                                            ws_log_ref.append([subj_sheets[0].strip(), r_i, ws_sub.cell(r_i, sr_c).value or (r_i - 1), "Added Deterministic Model Answer Key per L4 Finding", "(missing)", ma_txt[:110]])
+                                              elif subj_sheets and not ai_provider.startswith("Deterministic"):
                                                 ws_sub = wb[subj_sheets[0]]
                                                 s_hdrs = [str(ws_sub.cell(1, c).value or "").strip().lower() for c in range(1, ws_sub.max_column + 1)]
                                                 if "question" in s_hdrs and not any("answer" in h or "solution" in h for h in s_hdrs):
