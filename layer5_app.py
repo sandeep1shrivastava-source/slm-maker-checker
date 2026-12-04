@@ -166,9 +166,7 @@ with tab_batch:
                         return str(row_vals[ci]).strip() if ci < len(row_vals) else ""
 
                     lower_h_scan = [h.lower() for h in raw_headers]
-                    latest_ms_col = raw_headers[lower_h_scan.index("latest manuscript link")] if "latest manuscript link" in lower_h_scan else (
-                        raw_headers[lower_h_scan.index("layer-5 remediated link")] if "layer-5 remediated link" in lower_h_scan else None
-                    )
+                    latest_ms_col = next((raw_headers[lower_h_scan.index(k)] for k in ("updated manuscript v2 link", "latest manuscript link", "layer-5 remediated link") if k in lower_h_scan), None)
                     latest_rp_col = raw_headers[lower_h_scan.index("latest qa report link")] if "latest qa report link" in lower_h_scan else None
                     hist_col_existing = raw_headers[lower_h_scan.index("audit & remediation history")] if "audit & remediation history" in lower_h_scan else None
 
@@ -252,7 +250,10 @@ with tab_batch:
                             write_l5_hdrs = False
                             write_hist_hdr = False
                             next_free_col = len(raw_headers)
-                            if "latest manuscript link" in lower_hdrs:
+                            l5_mode_idx = lower_hdrs.index("layer 5 enhancement mode") if "layer 5 enhancement mode" in lower_hdrs else None
+                            if "updated manuscript v2 link" in lower_hdrs:
+                                l5_link_idx = lower_hdrs.index("updated manuscript v2 link")
+                            elif "latest manuscript link" in lower_hdrs:
                                 l5_link_idx = lower_hdrs.index("latest manuscript link")
                             elif "layer-5 remediated link" in lower_hdrs:
                                 l5_link_idx = lower_hdrs.index("layer-5 remediated link")
@@ -260,7 +261,9 @@ with tab_batch:
                                 l5_link_idx = next_free_col
                                 next_free_col += 1
                                 write_l5_hdrs = True
-                            if "layer-5 status" in lower_hdrs:
+                            if "layer 5 actions applied" in lower_hdrs:
+                                l5_stat_idx = lower_hdrs.index("layer 5 actions applied")
+                            elif "layer-5 status" in lower_hdrs:
                                 l5_stat_idx = lower_hdrs.index("layer-5 status")
                             else:
                                 l5_stat_idx = next_free_col
@@ -268,6 +271,8 @@ with tab_batch:
                                 write_l5_hdrs = True
                             if "audit & remediation history" in lower_hdrs:
                                 hist_idx = lower_hdrs.index("audit & remediation history")
+                            elif "final signoff status" in lower_hdrs:
+                                hist_idx = None
                             else:
                                 hist_idx = next_free_col
                                 next_free_col += 1
@@ -396,6 +401,10 @@ with tab_batch:
                                         zf.writestr(out_name, final_bytes)
                                         drv_link = upload_to_drive_hierarchy(drive_svc, target_folder_id, hierarchy, out_name, final_bytes, mime_t)
                                         hist_line = f"[Layer-5 v{cyc_n} | {ts} | {st_lbl}] {drv_link}"
+                                        if l5_mode_idx is not None:
+                                            from layer5_cloud import col_idx_to_a1 as _c2a1
+                                            _st_safe = selected_tab.replace("'", "''")
+                                            sheets_svc.spreadsheets().values().update(spreadsheetId=tracker_id, range=f"'{_st_safe}'!{_c2a1(l5_mode_idx)}{s_row}", valueInputOption="USER_ENTERED", body={"values": [[ai_provider]]}).execute()
                                         sync_layer5_sheet_row(
                                             sheets_svc=sheets_svc,
                                             spreadsheet_id=tracker_id,
