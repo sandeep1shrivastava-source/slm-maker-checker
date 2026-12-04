@@ -11,6 +11,8 @@ from layer5_content_enhancer import (
     parse_layer4_docx_report,
     extract_manuscript_text,
     build_updated_manuscript_bytes,
+    resolve_clean_unit_title,
+    build_deterministic_remediation_payload,
 )
 from layer5_cloud import (
     get_layer5_gcp_services,
@@ -381,19 +383,22 @@ with tab_batch:
                                             st_lbl = f"Remediated v{cyc_n} ({edits_cnt} fixes | R1={r1_parsed.get('overall_score', '')})"
                                         else:
                                             ch_txt = extract_manuscript_text(m_bytes, m_fname)
-                                            fb = {
-                                                "executive_summary": f"Updated manuscript anchored to {r1_parsed['total_findings']} Layer-4 Report v1 findings.",
-                                                "prose_rewrites": [{"section": topic, "issue": f, "original_excerpt": "Flagged in Layer-4 Report v1", "revised_text": f"Revised content resolving: {f}"} for f in (r1_parsed.get("technical_errors", [])[:5] or ["Enhance academic rigor and Bloom depth."])],
-                                                "cyp_questions": [{"question": f"Explain key concepts in {topic}.", "answer": "Rubric-aligned model answer."}],
-                                                "glossary_terms": [{"term": topic, "definition": "Core instructional concept."}],
-                                            }
-                                            pr = build_surgical_fixit_prompt(topic, subj, ch_txt[:14000], r1_parsed)
-                                            import time as _t; _t.sleep(3.0)
-                                            pl = call_layer5_llm(pr, ai_provider, api_keys, fb)
-                                            pl = {'prose_rewrites': pl} if isinstance(pl, list) else (pl if isinstance(pl, dict) else {})
-                                            if not any(pl.get(k) for k in ("prose_rewrites", "cyp_questions", "glossary_terms")):
-                                                st.warning(f"Row {s_row} ({topic}): LLM returned empty remediation JSON (likely free-tier quota/truncation); applying Layer-4 structured remediation fallback.")
+                                            topic = resolve_clean_unit_title(topic, ch_txt, m_fname)
+                                            fb = build_deterministic_remediation_payload(topic, subj, ch_txt, r1_parsed)
+                                            if ai_provider.startswith("Deterministic"):
                                                 pl = fb
+                                            else:
+                                                pr = build_surgical_fixit_prompt(topic, subj, ch_txt[:14000], r1_parsed)
+                                                import time as _t; _t.sleep(2.5)
+                                                pl = call_layer5_llm(pr, ai_provider, api_keys, fb)
+                                                pl = {'prose_rewrites': pl} if isinstance(pl, list) else (pl if isinstance(pl, dict) else {})
+                                                if not any(pl.get(k) for k in ("prose_rewrites", "cyp_questions", "glossary_terms")):
+                                                    st.warning(f"Row {s_row} ({topic}): LLM returned empty remediation JSON; applying domain-aware deterministic fallback.")
+                                                    pl = fb
+                                                else:
+                                                    pl.setdefault("summary_table_rows", fb.get("summary_table_rows", []))
+                                                    pl.setdefault("inline_citations", fb.get("inline_citations", []))
+                                                    pl["clean_title"] = topic
                                             final_bytes, ext_out, mime_t = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
                                             out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}{ext_out}"
                                             st_lbl = f"Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
