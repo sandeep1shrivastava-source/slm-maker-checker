@@ -2803,12 +2803,15 @@ def main():
         return 0
 
     none_options = ["(None)"] + raw_headers
+    audit_pass_mode = st.radio("Audit Pass Mode:", ["Audit 1 (Original Manuscript)", "Audit 2 / Re-Audit (Updated Manuscript v2)"], horizontal=True, key="l4_audit_pass_mode")
+    is_reaudit_v2 = audit_pass_mode.startswith("Audit 2")
+    _ms_keys = ["updated manuscript v2", "latest manuscript", "remediated", "manuscript", "content link", "file link", "drive link", "url", "link"] if is_reaudit_v2 else ["content link", "manuscript", "file link", "drive link", "url", "link"]
     st.markdown("**Column Mapping (Auto-Detected — Adjust if Needed):**")
     m1, m2, m3, m4 = st.columns(4)
     col_ms = m1.selectbox(
         "Manuscript Link (Required):",
         options=raw_headers,
-        index=guess_col(["manuscript", "content link", "file link", "drive link", "url", "link"], allow_none=False),
+        index=guess_col(_ms_keys, allow_none=False),
     )
     col_syl = m2.selectbox(
         "Syllabus Link (Optional Sheet Col):",
@@ -3146,7 +3149,16 @@ def main():
                 _cm = _re_cov.search(r"(\d+(?:\.\d+)?%)", str(audit_dict.get("mapping_verdict", "")))
                 _cov_pct_str = _cm.group(1) if _cm else ""
                 _flags_str = "; ".join(str(x) for x in (audit_dict.get("priority_fixes") or [])[:3])[:250]
-                _extra_l4 = {"layer 4 audit mode": f"{selected_provider} ({active_model_id})", "layer 4 audit 1 score": f"{score}%", "layer 4 audit 1 verdict": _verdict_txt, "syllabus coverage %": _cov_pct_str, "critical flags summary": _flags_str}
+                if is_reaudit_v2:
+                    _prev_s_raw = str(row_vals[lower_headers.index("layer 4 audit 1 score")] if "layer 4 audit 1 score" in lower_headers and lower_headers.index("layer 4 audit 1 score") < len(row_vals) else "").replace("%", "").strip()
+                    try:
+                        _delta_val = round(float(score) - float(_prev_s_raw), 1)
+                        _delta_tag = f" ({_delta_val:+.1f}%)"
+                    except Exception:
+                        _delta_tag = ""
+                    _extra_l4 = {"final signoff status": f"Audit 2 Verified ({score}%{_delta_tag})", "critical flags summary": _flags_str}
+                else:
+                    _extra_l4 = {"layer 4 audit mode": f"{selected_provider} ({active_model_id})", "layer 4 audit 1 score": f"{score}%", "layer 4 audit 1 verdict": _verdict_txt, "syllabus coverage %": _cov_pct_str, "critical flags summary": _flags_str}
                 for _hk, _vv in _extra_l4.items():
                     if _hk in lower_headers and _vv:
                         out_ws.cell(row=sheet_row, column=lower_headers.index(_hk) + 1, value=_vv)
