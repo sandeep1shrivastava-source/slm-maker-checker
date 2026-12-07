@@ -287,11 +287,9 @@ def build_reconciled_structure_bytes(struct_bytes: bytes, audit_res: dict) -> by
     doc.save(buf)
     return buf.getvalue()
 
+
 def fetch_drive_file_bytes(url_or_id: str, creds=None) -> tuple:
-    """
-    Fetches bytes and filename from Google Drive, Google Docs, or Google Sheets URLs.
-    Exports Google Docs -> .docx and Google Sheets -> .xlsx (preserving all tabs).
-    """
+    """Fetches bytes and filename from Google Drive, Google Docs, or Google Sheets URLs."""
     import io
     m = re.search(r"/d/([a-zA-Z0-9_-]{15,})", url_or_id) or re.search(r"[?&]id=([a-zA-Z0-9_-]{15,})", url_or_id)
     file_id = m.group(1) if m else url_or_id.strip()
@@ -407,13 +405,11 @@ def extract_universal_text(raw: bytes, filename: str) -> str:
         return raw.decode("utf-8", errors="ignore")
 
     if low.endswith(".doc"):
-        # Legacy binary .doc fallback: extract readable ASCII/UTF-8 text runs
         txt = raw.decode("utf-8", errors="ignore")
         if txt.count("\x00") > len(txt) * 0.2:
             txt = re.sub(r"[^\x20-\x7E\r\n\t]", " ", raw.decode("latin-1", errors="ignore"))
         return "\n".join(ln.strip() for ln in txt.splitlines() if len(ln.strip()) > 2)
 
-    # Default: PDF (.pdf)
     for mod_name in ("pypdf", "PyPDF2"):
         try:
             mod = __import__(mod_name)
