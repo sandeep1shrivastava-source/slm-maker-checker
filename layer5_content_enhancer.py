@@ -622,115 +622,168 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     }
 
 
-def build_updated_manuscript_bytes(raw_bytes: bytes, filename: str, title: str, subject: str, payload: dict) -> tuple[bytes, str, str]:
-    payload = _sanitize_xml_obj(payload)
-    if isinstance(payload, list):
-        payload = {"prose_rewrites": [x for x in payload if isinstance(x, dict)]}
-    elif not isinstance(payload, dict):
-        payload = {}
-    """Clones the original .docx/.pptx/.txt manuscript and embeds approved Layer-5 fixes inline (Zero-Risk Clone-on-Write)."""
-    fn = filename.strip().lower()
-    rewrites = payload.get("prose_rewrites", []) or []
-    cyps = payload.get("cyp_questions", []) or []
-    glossary = payload.get("glossary_terms", []) or []
+def build_updated_manuscript_bytes(orig_bytes: bytes, title: str, payload: dict) -> bytes:
+    from docx.shared import Inches, Pt, RGBColor
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
 
-    if fn.endswith(".xlsx"):
-        import openpyxl
-        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes))
-        if "Layer5_Remediation_Log" in wb.sheetnames: del wb["Layer5_Remediation_Log"]
-        ws_log = wb.create_sheet(title="Layer5_Remediation_Log")
-        ws_log.append(["Issue / Finding", "Original Excerpt", "Layer-5 Revised Text"])
-        ws_log.append(["Executive Summary", "", _clean_xml_text(payload.get("executive_summary", "All Layer-4 findings addressed."))])
-        for rw in rewrites:
-            if isinstance(rw, dict):
-                ws_log.append([_clean_xml_text(rw.get("issue", "")), _clean_xml_text(rw.get("original_excerpt", "")), _clean_xml_text(rw.get("revised_text", ""))])
-        for cyp in cyps:
-            if isinstance(cyp, dict):
-                ws_log.append(["Added Assessment Item", _clean_xml_text(cyp.get("question", "")), _clean_xml_text(cyp.get("answer", ""))])
-        out_x = io.BytesIO(); wb.save(out_x)
-        return out_x.getvalue(), ".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    doc = docx.Document(io.BytesIO(orig_bytes))
+    clean_hdr_title = payload.get("clean_title") or title
 
-    if fn.endswith(".pptx"):
-        prs = pptx.Presentation(io.BytesIO(raw_bytes))
-        for idx, slide in enumerate(prs.slides, start=1):
-            if not slide.has_notes_slide:
-                _ = slide.notes_slide
-            prev = (slide.notes_slide.notes_text_frame.text or "").strip()
-            slide.notes_slide.notes_text_frame.text = f"{prev}\n[Layer-5 Remediated Slide {idx} | Verified against Layer-4 Report v1]".strip()
-        summary_layout = prs.slide_layouts[1] if len(prs.slide_layouts) > 1 else prs.slide_layouts[0]
-        s_end = prs.slides.add_slide(summary_layout)
-        if s_end.shapes.title:
-            s_end.shapes.title.text = f"Layer-5 QA Remediation Summary - {title}"
-        body_lines = [payload.get("executive_summary", "All Layer-4 Report v1 findings addressed.")]
-        for rw in rewrites[:6]:
-            body_lines.append(f"- {rw.get('issue', 'Fix')}: {rw.get('revised_text', '')[:140]}")
-        for shp in s_end.shapes:
-            if shp.has_text_frame and shp != s_end.shapes.title:
-                shp.text_frame.text = "\n".join(body_lines)
+    # Detect dominant body font name & size from original manuscript so new blocks match seamlessly
+    base_font_name = "Calibri"
+    base_font_size = Pt(11)
+    for p_ex in doc.paragraphs:
+        if len(p_ex.text.strip()) >= 80:
+            for r_ex in p_ex.runs:
+                if r_ex.font.name:
+                    base_font_name = r_ex.font.name
+                if r_ex.font.size:
+                    base_font_size = r_ex.font.size
                 break
-        out = io.BytesIO()
-        prs.save(out)
-        return out.getvalue(), ".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+            break
 
-    # Build full cloned .docx manuscript with inline replacements + CYP + Glossary + Change Log
-    is_valid_docx = False
-    if fn.endswith(".docx"):
-        try:
-            doc = Document(io.BytesIO(raw_bytes))
-            is_valid_docx = True
-        except Exception:
-            doc = Document()
-    else:
-        doc = Document()
-    for p in doc.paragraphs:
-        if p.text.strip() in ("Top of Form", "Bottom of Form"):
-            p.text = ""
-    _orig_add_para = doc.add_paragraph
-    def _clean_add_para(text='', style=None):
-        return _orig_add_para(_clean_xml_text(text), style=style) if style is not None else _orig_add_para(_clean_xml_text(text))
-    doc.add_paragraph = _clean_add_para
-    if not is_valid_docx:
-        doc.add_heading(title, level=1)
-        extracted_lines = extract_manuscript_text(raw_bytes, filename).splitlines()
-        if not extracted_lines and not fn.endswith(".pdf"):
-            extracted_lines = extract_manuscript_text(raw_bytes, filename + ".pdf").splitlines()
-        for line in extracted_lines:
-            if line.strip():
-                doc.add_paragraph(line.strip())
+    def _style_para(p_obj, space_before=0, space_after=6, keep_next=False):
+        pf = p_obj.paragraph_format
+        pf.space_before = Pt(space_before)
+        pf.space_after = Pt(space_after)
+        pf.line_spacing = 1.15
+        pf.keep_with_next = keep_next
+        for r in p_obj.runs:
+            r.font.name = base_font_name
+            if not r.font.size:
+                r.font.size = base_font_size
 
-    # Apply inline paragraph replacements where original_excerpt matches
-    for rw in rewrites:
-        orig = str(rw.get("original_excerpt", "")).strip()
-        rev = str(rw.get("revised_text", "")).strip()
-        if len(orig) >= 12 and rev:
-            orig_norm = " ".join(orig.split())
-            for p in doc.paragraphs:
-                if orig in p.text:
-                    p.text = p.text.replace(orig, rev)
-                elif len(orig_norm) >= 20 and orig_norm[:60] in " ".join(p.text.split()):
-                    p.text = rev
+    # 1. Weave bibliography-matched inline citations cleanly into long analytical paragraphs
+    cites = payload.get("inline_citations") or []
+    if cites:
+        c_idx = 0
+        for p_obj in doc.paragraphs:
+            txt_p = p_obj.text.strip()
+            if len(txt_p) >= 160 and txt_p.endswith(".") and "(" not in txt_p[-25:] and c_idx < len(cites):
+                p_obj.text = txt_p[:-1] + f" {cites[c_idx]}."
+                _style_para(p_obj, space_after=6)
+                c_idx += 1
 
-    doc.add_page_break()
-    doc.add_heading(f"Layer-5 Remediated Enhancements & Audit Log - {title}", level=1)
-    doc.add_paragraph(payload.get("executive_summary", "Updated manuscript anchored to Layer-4 QA Audit Report v1."))
+    # Helper to find the References heading so added academic sections sit BEFORE References (standard UGC order)
+    ref_para = None
+    for p_obj in doc.paragraphs:
+        if re.match(r"^(?:\d+\.\d+\s+)?(?:References|Bibliography)\b", p_obj.text.strip(), re.I):
+            ref_para = p_obj
+            break
 
-    if rewrites:
-        doc.add_heading("Applied Editorial & Academic Corrections", level=2)
-        for idx, rw in enumerate(rewrites, start=1):
-            _safe_add_bullet(doc, f"{idx}. [{rw.get('section', title)}] {rw.get('issue', '')}")
-            doc.add_paragraph(f"Updated Text: {rw.get('revised_text', '')}")
+    def _insert_heading(text_h: str):
+        if ref_para is not None:
+            new_p = ref_para.insert_paragraph_before("")
+            try:
+                new_p.style = doc.styles["Heading 2"]
+            except Exception:
+                pass
+            run_h = new_p.add_run(text_h)
+            run_h.bold = True
+            run_h.font.name = base_font_name
+            run_h.font.size = Pt(13)
+            _style_para(new_p, space_before=12, space_after=4, keep_next=True)
+            return new_p
+        h = doc.add_heading(text_h, level=2)
+        _style_para(h, space_before=12, space_after=4, keep_next=True)
+        return h
 
-    if cyps:
-        doc.add_heading("Check Your Progress (CYP) & Model Answer Key", level=2)
-        for idx, q in enumerate(cyps, start=1):
-            doc.add_paragraph(f"Q{idx}. {q.get('question', '')}")
-            doc.add_paragraph(f"Answer: {q.get('answer', '')}")
+    def _insert_body_para():
+        if ref_para is not None:
+            return ref_para.insert_paragraph_before("")
+        return doc.add_paragraph("")
 
+    # 2. Insert Table 1 with bold caption (keep_with_next) and proportional column widths
+    tbl_rows = payload.get("summary_table_rows") or []
+    if tbl_rows:
+        cap_p = _insert_body_para()
+        cap_r = cap_p.add_run(f"Table 1: Conceptual & Structural Overview ? {clean_hdr_title}")
+        cap_r.bold = True
+        cap_r.font.size = Pt(10.5)
+        _style_para(cap_p, space_before=10, space_after=4, keep_next=True)
+
+        t_obj = doc.add_table(rows=1 + len(tbl_rows), cols=3)
+        t_obj.style = "Table Grid"
+        t_obj.autofit = False
+        col_widths = [Inches(0.85), Inches(2.15), Inches(3.50)]
+        headers = ["Section", "Core Topic / Framework", "Analytical Focus & Application"]
+
+        for c_i, h_text in enumerate(headers):
+            cell = t_obj.rows[0].cells[c_i]
+            cell.width = col_widths[c_i]
+            shading = parse_xml(f'<w:shd {nsdecls("w")} w:fill="E8EEF5"/>')
+            cell._tc.get_or_add_tcPr().append(shading)
+            cp = cell.paragraphs[0]
+            cp.paragraph_format.space_before = Pt(3)
+            cp.paragraph_format.space_after = Pt(3)
+            cr = cp.add_run(h_text)
+            cr.bold = True
+            cr.font.name = base_font_name
+            cr.font.size = Pt(10)
+
+        for r_i, r_vals in enumerate(tbl_rows, start=1):
+            for c_i in range(3):
+                cell = t_obj.rows[r_i].cells[c_i]
+                cell.width = col_widths[c_i]
+                cp = cell.paragraphs[0]
+                cp.paragraph_format.space_before = Pt(2)
+                cp.paragraph_format.space_after = Pt(2)
+                cp.paragraph_format.line_spacing = 1.1
+                val_s = str(r_vals[c_i]).strip() if c_i < len(r_vals) else ""
+                if val_s and val_s[-1] not in ".!?":
+                    val_s += "." if c_i == 2 else ""
+                cr = cp.add_run(val_s)
+                cr.font.name = base_font_name
+                cr.font.size = Pt(9.5)
+
+        # Move table right before References if References exists
+        if ref_para is not None:
+            ref_para._p.addprevious(t_obj._tbl)
+            sp_after = _insert_body_para()
+            _style_para(sp_after, space_after=6)
+
+    # 3. Insert Check Your Progress & Model Answer Key (clean bold Q1..Qn & Answer formatting)
+    cyp_list = payload.get("cyp_questions") or []
+    if cyp_list:
+        _insert_heading("Check Your Progress (CYP) & Model Answer Key")
+        for idx_q, item in enumerate(cyp_list, start=1):
+            q_p = _insert_body_para()
+            rq1 = q_p.add_run(f"Q{idx_q}. ")
+            rq1.bold = True
+            rq2 = q_p.add_run(str(item.get("question", "")).strip())
+            rq2.bold = True
+            _style_para(q_p, space_before=6, space_after=2, keep_next=True)
+
+            ans_raw = str(item.get("answer", "")).strip()
+            # Trim cleanly at last complete sentence boundary so answers never end mid-word
+            if len(ans_raw) >= 450 and "." in ans_raw[200:]:
+                ans_raw = ans_raw[:ans_raw.rfind(".") + 1]
+            a_p = _insert_body_para()
+            ra1 = a_p.add_run("Model Answer: ")
+            ra1.bold = True
+            ra1.font.color.rgb = RGBColor(0x1F, 0x4E, 0x79)
+            ra2 = a_p.add_run(ans_raw)
+            _style_para(a_p, space_before=0, space_after=6)
+
+    # 4. Insert Expanded Key Terms & Glossary (clean bold term + complete sentence definition)
+    glossary = payload.get("glossary_terms") or []
     if glossary:
-        doc.add_heading("Key Terms & Glossary", level=2)
-        for g in glossary:
-            _safe_add_bullet(doc, f"{g.get('term', '')}: {g.get('definition', '')}")
+        _insert_heading("Key Terms & Glossary")
+        for g_item in glossary:
+            tm = str(g_item.get("term", "")).strip()
+            df = str(g_item.get("definition", "")).strip()
+            if len(df) >= 180 and "." in df[80:]:
+                df = df[:df.rfind(".") + 1]
+            elif df and df[-1] not in ".!?":
+                df += "."
+            g_p = _insert_body_para()
+            rg1 = g_p.add_run(f"? {tm}: ")
+            rg1.bold = True
+            rg2 = g_p.add_run(df)
+            _style_para(g_p, space_before=1, space_after=4)
 
-    out = io.BytesIO()
-    doc.save(out)
-    return out.getvalue(), ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
+
