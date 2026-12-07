@@ -490,7 +490,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
             m_q = re.match(r"^(\d+)[\).\:]\s*(.+)", ln)
             if m_q and len(m_q.group(2)) >= 12:
                 saq_qs.append(m_q.group(2).strip())
-            elif ln.endswith("?") and len(ln) >= 15:
+            elif len(ln) >= 20 and not ln.lower().startswith(("note:", "answer:", "model answer")):
                 saq_qs.append(ln)
 
     stop_w = {
@@ -590,6 +590,12 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
                     auth = raw_auth.split(",")[0].split("&")[0].strip()
                 if auth and len(auth) <= 35:
                     citations.append(f"({auth}, {yr})")
+            else:
+                m_web = re.match(r"^(?:\[?\d+\]?[\).\s]+)?([A-Z][A-Za-z0-9 &\-]{2,45})\.\s+([^\.]{4,80})", ln)
+                if m_web:
+                    org = m_web.group(1).strip()
+                    doc_t = m_web.group(2).strip()[:32]
+                    citations.append(f"({org} ? {doc_t})")
 
     # 4. Build Table 1 rows from real body sections
     table_rows = []
