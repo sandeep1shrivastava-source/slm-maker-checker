@@ -42,6 +42,161 @@ st.set_page_config(
 
 
 st.session_state["_stage0_rendered_in_current_script_run"] = False
+
+
+# ==============================================================================
+# STAGE 0: SYLLABUS VS. SUBJECT STRUCTURE VERIFICATION GATE (SINGLE INSTANCE)
+# ==============================================================================
+if not st.session_state.get("_stage0_rendered_in_current_script_run", False):
+    st.session_state["_stage0_rendered_in_current_script_run"] = True
+    try:
+        import layer0_structure_verifier as _l0_ver
+    except Exception as _l0_imp_err:
+        st.error(f"Stage 0 Module Load Error: {_l0_imp_err}")
+        _l0_ver = None
+
+    if _l0_ver is not None:
+        with st.expander("Stage 0: Structure vs. Syllabus Review Gate (Run Before Manuscript Audit)", expanded=True):
+            st.info(
+                "Pipeline Sequence: **Stage 0 (Structure Review)** → **Stage 1 (Layer 4 Audit 1)** → "
+                "**Stage 2 (Layer 5 Remediation)** → **Stage 3 (Layer 4 Audit 2)** | "
+                "Supported Formats: **PDF, DOC/DOCX, TXT, Excel (XLSX/XLS), CSV, Google Drive/Docs/Sheets**"
+            )
+            l0_mode = st.radio(
+                "Select Stage 0 Input Source:",
+                ["Google Drive / Docs / Sheets Link", "Direct File Upload (PDF / DOC / TXT / Excel / CSV)"],
+                horizontal=True,
+                key="layer5_app_s0_src_mode_v3",
+            )
+
+            l0_syl_bytes, l0_syl_name = None, ""
+            l0_struct_bytes, l0_struct_name = None, ""
+
+            if l0_mode == "Google Drive / Docs / Sheets Link":
+                c_u1, c_u2 = st.columns(2)
+                with c_u1:
+                    l0_syl_url = st.text_input(
+                        "1. Paste Syllabus URL (Drive PDF / Doc / Sheet / CSV / TXT)",
+                        placeholder="https://drive.google.com/file/d/... or https://docs.google.com/...",
+                        key="layer5_app_s0_syl_url_v3",
+                    )
+                with c_u2:
+                    l0_struct_url = st.text_input(
+                        "2. Paste Structure URL (Google Doc / Sheet / Drive File)",
+                        placeholder="https://docs.google.com/document/d/... or https://docs.google.com/spreadsheets/d/...",
+                        key="layer5_app_s0_doc_url_v3",
+                    )
+            else:
+                c_l0_1, c_l0_2 = st.columns(2)
+                with c_l0_1:
+                    l0_syl_file = st.file_uploader(
+                        "1. Upload Official Syllabus (PDF / DOC / DOCX / TXT / Excel / CSV)",
+                        type=['pdf', 'docx', 'doc', 'txt', 'xlsx', 'xls', 'csv'],
+                        key="layer5_app_s0_syl_file_v3",
+                    )
+                    if l0_syl_file is not None:
+                        l0_syl_bytes, l0_syl_name = l0_syl_file.getvalue(), l0_syl_file.name
+                with c_l0_2:
+                    l0_struct_file = st.file_uploader(
+                        "2. Upload Content Team Structure (DOCX / DOC / PDF / TXT / Excel / CSV)",
+                        type=['pdf', 'docx', 'doc', 'txt', 'xlsx', 'xls', 'csv'],
+                        key="layer5_app_s0_doc_file_v3",
+                    )
+                    if l0_struct_file is not None:
+                        l0_struct_bytes, l0_struct_name = l0_struct_file.getvalue(), l0_struct_file.name
+
+            l0_subj_input = st.text_input(
+                "Subject Name (optional — auto-detected from Structure filename if left blank)",
+                value="",
+                key="layer5_app_s0_subj_v3",
+            )
+
+            if st.button("Verify Structure Against Syllabus (Stage 0)", key="layer5_app_s0_btn_v3", type="primary"):
+                try:
+                    with st.spinner("Fetching files and verifying Subject Structure against Syllabus..."):
+                        if l0_mode == "Google Drive / Docs / Sheets Link":
+                            if not l0_syl_url.strip() or not l0_struct_url.strip():
+                                st.warning("Please paste both the Syllabus URL and the Structure URL.")
+                                st.stop()
+                            l0_syl_bytes, l0_syl_name, _ = _l0_ver.fetch_drive_file_bytes(l0_syl_url.strip())
+                            l0_struct_bytes, l0_struct_name, _ = _l0_ver.fetch_drive_file_bytes(l0_struct_url.strip())
+                        else:
+                            if l0_syl_bytes is None or l0_struct_bytes is None:
+                                st.warning("Please upload both the Syllabus file and the Structure file.")
+                                st.stop()
+
+                        syl_text = _l0_ver.extract_universal_text(l0_syl_bytes, l0_syl_name)
+                        norm_struct_docx = _l0_ver.ensure_structure_docx_bytes(l0_struct_bytes, l0_struct_name)
+
+                        subj_name = l0_subj_input.strip()
+                        if not subj_name:
+                            subj_name = (
+                                l0_struct_name.rsplit(".", 1)[0]
+                                .replace("Units & Structure", "")
+                                .replace("Units and Structure", "")
+                                .strip(" -_")
+                            )
+                        syl_meta = _l0_ver.extract_course_from_syllabus_text(syl_text, subj_name)
+                        audit_res = _l0_ver.verify_structure_against_syllabus(syl_meta, norm_struct_docx)
+                        st.session_state["l0_last_audit"] = audit_res
+                        st.session_state["l0_last_struct_bytes"] = norm_struct_docx
+                        st.session_state["l0_last_struct_name"] = l0_struct_name
+                except Exception as _run_err:
+                    st.error(f"Stage 0 Verification Error: {_run_err}")
+
+            if "l0_last_audit" in st.session_state:
+                res = st.session_state["l0_last_audit"]
+                if res["status"].startswith("APPROVED"):
+                    st.success(f"Stage 0 Gate Passed: {res['status']} — {res['subject']}")
+                else:
+                    st.warning(f"Stage 0 Gate Flagged: {res['status']} — {res['subject']}")
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("Assigned Credits", res["credits"])
+                m2.metric("Unit Count", f"{res['actual_units']} / {res['expected_units']}")
+                m3.metric("Syllabus Topic Coverage", f"{res['topic_coverage_pct']}%")
+                m4.metric("Emoji Hits", res["emoji_count"])
+
+                if res["missing_topics"]:
+                    st.error(f"Omitted Syllabus Topics ({len(res['missing_topics'])}):")
+                    for t in res["missing_topics"]:
+                        st.write(f"- {t}")
+
+                if res["missing_self_study"]:
+                    st.error(f"Omitted Self-Study Topics ({len(res['missing_self_study'])}):")
+                    for s in res["missing_self_study"]:
+                        st.write(f"- {s}")
+
+                if res["leaked_self_study_labels"]:
+                    st.warning(
+                        f"Explicit 'Self-Study / Self-Learning Topic' labels detected ({len(res['leaked_self_study_labels'])}):"
+                    )
+                    for lbl in res["leaked_self_study_labels"]:
+                        st.write(f"- {lbl}")
+
+                if res["sequence_violations"]:
+                    st.warning(f"Sequence Order Mismatches ({len(res['sequence_violations'])}):")
+                    for sv in res["sequence_violations"]:
+                        st.write(f"- {sv}")
+
+                if res["schema_gaps"]:
+                    st.info(f"Unit Schema / 5-LO Checks ({len(res['schema_gaps'])}):")
+                    for sg in res["schema_gaps"][:15]:
+                        st.write(f"- {sg}")
+
+                reconciled_bytes = _l0_ver.build_reconciled_structure_bytes(
+                    st.session_state["l0_last_struct_bytes"], res
+                )
+                base_dl = st.session_state["l0_last_struct_name"].rsplit(".", 1)[0] + ".docx"
+                st.download_button(
+                    label="Download Reconciled / Cleaned Structure (.docx)",
+                    data=reconciled_bytes,
+                    file_name=f"Verified_{base_dl}",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    key="layer5_app_s0_dl_v3",
+                )
+        st.markdown("---")
+
 if not require_team_auth():
     st.stop()
 
@@ -808,154 +963,4 @@ if __name__ == "__main__":
     except Exception:
         pass
 
-# ==============================================================================
-# STAGE 0: SYLLABUS VS. SUBJECT STRUCTURE VERIFICATION GATE (SINGLE INSTANCE)
-# ==============================================================================
-if not st.session_state.get("_stage0_rendered_in_current_script_run", False):
-    st.session_state["_stage0_rendered_in_current_script_run"] = True
-    try:
-        import layer0_structure_verifier as _l0_ver
-
-        with st.expander("Stage 0: Structure vs. Syllabus Review Gate (Run Before Manuscript Audit)", expanded=False):
-            st.info(
-                "Pipeline Sequence: **Stage 0 (Structure Review)** → **Stage 1 (Layer 4 Audit 1)** → "
-                "**Stage 2 (Layer 5 Remediation)** → **Stage 3 (Layer 4 Audit 2)** | "
-                "Supported Formats: **PDF, DOC/DOCX, TXT, Excel (XLSX/XLS), CSV, Google Drive/Docs/Sheets**"
-            )
-            l0_mode = st.radio(
-                "Select Stage 0 Input Source:",
-                ["Google Drive / Docs / Sheets Link", "Direct File Upload (PDF / DOC / TXT / Excel / CSV)"],
-                horizontal=True,
-                key="layer5_app_s0_src_mode_v2",
-            )
-
-            l0_syl_bytes, l0_syl_name = None, ""
-            l0_struct_bytes, l0_struct_name = None, ""
-
-            if l0_mode == "Google Drive / Docs / Sheets Link":
-                c_u1, c_u2 = st.columns(2)
-                with c_u1:
-                    l0_syl_url = st.text_input(
-                        "1. Paste Syllabus URL (Drive PDF / Doc / Sheet / CSV / TXT)",
-                        placeholder="https://drive.google.com/file/d/... or https://docs.google.com/...",
-                        key="layer5_app_s0_syl_url_v2",
-                    )
-                with c_u2:
-                    l0_struct_url = st.text_input(
-                        "2. Paste Structure URL (Google Doc / Sheet / Drive File)",
-                        placeholder="https://docs.google.com/document/d/... or https://docs.google.com/spreadsheets/d/...",
-                        key="layer5_app_s0_doc_url_v2",
-                    )
-            else:
-                c_l0_1, c_l0_2 = st.columns(2)
-                with c_l0_1:
-                    l0_syl_file = st.file_uploader(
-                        "1. Upload Official Syllabus (PDF / DOC / DOCX / TXT / Excel / CSV)",
-                        type=['pdf', 'docx', 'doc', 'txt', 'xlsx', 'xls', 'csv'],
-                        key="layer5_app_s0_syl_file_v2",
-                    )
-                    if l0_syl_file is not None:
-                        l0_syl_bytes, l0_syl_name = l0_syl_file.getvalue(), l0_syl_file.name
-                with c_l0_2:
-                    l0_struct_file = st.file_uploader(
-                        "2. Upload Content Team Structure (DOCX / DOC / PDF / TXT / Excel / CSV)",
-                        type=['pdf', 'docx', 'doc', 'txt', 'xlsx', 'xls', 'csv'],
-                        key="layer5_app_s0_doc_file_v2",
-                    )
-                    if l0_struct_file is not None:
-                        l0_struct_bytes, l0_struct_name = l0_struct_file.getvalue(), l0_struct_file.name
-
-            l0_subj_input = st.text_input(
-                "Subject Name (optional — auto-detected from Structure filename if left blank)",
-                value="",
-                key="layer5_app_s0_subj_v2",
-            )
-
-            if st.button("Verify Structure Against Syllabus (Stage 0)", key="layer5_app_s0_btn_v2", type="primary"):
-                try:
-                    with st.spinner("Fetching files and verifying Subject Structure against Syllabus..."):
-                        if l0_mode == "Google Drive / Docs / Sheets Link":
-                            if not l0_syl_url.strip() or not l0_struct_url.strip():
-                                st.warning("Please paste both the Syllabus URL and the Structure URL.")
-                                st.stop()
-                            l0_syl_bytes, l0_syl_name, _ = _l0_ver.fetch_drive_file_bytes(l0_syl_url.strip())
-                            l0_struct_bytes, l0_struct_name, _ = _l0_ver.fetch_drive_file_bytes(l0_struct_url.strip())
-                        else:
-                            if l0_syl_bytes is None or l0_struct_bytes is None:
-                                st.warning("Please upload both the Syllabus file and the Structure file.")
-                                st.stop()
-
-                        syl_text = _l0_ver.extract_universal_text(l0_syl_bytes, l0_syl_name)
-                        norm_struct_docx = _l0_ver.ensure_structure_docx_bytes(l0_struct_bytes, l0_struct_name)
-
-                        subj_name = l0_subj_input.strip()
-                        if not subj_name:
-                            subj_name = (
-                                l0_struct_name.rsplit(".", 1)[0]
-                                .replace("Units & Structure", "")
-                                .replace("Units and Structure", "")
-                                .strip(" -_")
-                            )
-                        syl_meta = _l0_ver.extract_course_from_syllabus_text(syl_text, subj_name)
-                        audit_res = _l0_ver.verify_structure_against_syllabus(syl_meta, norm_struct_docx)
-                        st.session_state["l0_last_audit"] = audit_res
-                        st.session_state["l0_last_struct_bytes"] = norm_struct_docx
-                        st.session_state["l0_last_struct_name"] = l0_struct_name
-                except Exception as _run_err:
-                    st.error(f"Stage 0 Verification Error: {_run_err}")
-
-            if "l0_last_audit" in st.session_state:
-                res = st.session_state["l0_last_audit"]
-                if res["status"].startswith("APPROVED"):
-                    st.success(f"Stage 0 Gate Passed: {res['status']} — {res['subject']}")
-                else:
-                    st.warning(f"Stage 0 Gate Flagged: {res['status']} — {res['subject']}")
-
-                m1, m2, m3, m4 = st.columns(4)
-                m1.metric("Assigned Credits", res["credits"])
-                m2.metric("Unit Count", f"{res['actual_units']} / {res['expected_units']}")
-                m3.metric("Syllabus Topic Coverage", f"{res['topic_coverage_pct']}%")
-                m4.metric("Emoji Hits", res["emoji_count"])
-
-                if res["missing_topics"]:
-                    st.error(f"Omitted Syllabus Topics ({len(res['missing_topics'])}):")
-                    for t in res["missing_topics"]:
-                        st.write(f"- {t}")
-
-                if res["missing_self_study"]:
-                    st.error(f"Omitted Self-Study Topics ({len(res['missing_self_study'])}):")
-                    for s in res["missing_self_study"]:
-                        st.write(f"- {s}")
-
-                if res["leaked_self_study_labels"]:
-                    st.warning(
-                        f"Explicit 'Self-Study / Self-Learning Topic' labels detected ({len(res['leaked_self_study_labels'])}):"
-                    )
-                    for lbl in res["leaked_self_study_labels"]:
-                        st.write(f"- {lbl}")
-
-                if res["sequence_violations"]:
-                    st.warning(f"Sequence Order Mismatches ({len(res['sequence_violations'])}):")
-                    for sv in res["sequence_violations"]:
-                        st.write(f"- {sv}")
-
-                if res["schema_gaps"]:
-                    st.info(f"Unit Schema / 5-LO Checks ({len(res['schema_gaps'])}):")
-                    for sg in res["schema_gaps"][:15]:
-                        st.write(f"- {sg}")
-
-                reconciled_bytes = _l0_ver.build_reconciled_structure_bytes(
-                    st.session_state["l0_last_struct_bytes"], res
-                )
-                base_dl = st.session_state["l0_last_struct_name"].rsplit(".", 1)[0] + ".docx"
-                st.download_button(
-                    label="Download Reconciled / Cleaned Structure (.docx)",
-                    data=reconciled_bytes,
-                    file_name=f"Verified_{base_dl}",
-                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                    key="layer5_app_s0_dl_v2",
-                )
-        st.markdown("---")
-    except Exception:
-        pass
 
