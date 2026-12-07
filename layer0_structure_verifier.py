@@ -286,3 +286,161 @@ def build_reconciled_structure_bytes(struct_bytes: bytes, audit_res: dict) -> by
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+def fetch_drive_file_bytes(url_or_id: str, creds=None) -> tuple:
+    """
+    Fetches bytes and filename from Google Drive, Google Docs, or Google Sheets URLs.
+    Exports Google Docs -> .docx and Google Sheets -> .xlsx (preserving all tabs).
+    """
+    import io
+    m = re.search(r"/d/([a-zA-Z0-9_-]{15,})", url_or_id) or re.search(r"[?&]id=([a-zA-Z0-9_-]{15,})", url_or_id)
+    file_id = m.group(1) if m else url_or_id.strip()
+
+    if creds is None:
+        try:
+            import streamlit as _st
+            for k in ("creds", "credentials", "google_creds", "oauth_creds", "drive_creds"):
+                if k in _st.session_state and _st.session_state[k] is not None:
+                    creds = _st.session_state[k]
+                    break
+        except Exception:
+            pass
+
+    if creds is None:
+        try:
+            import layer5_cloud as _l5c
+            if hasattr(_l5c, "get_credentials"):
+                creds = _l5c.get_credentials()
+        except Exception:
+            pass
+
+    if creds is None:
+        raise RuntimeError("Google Drive credentials not found in session. Please sign in at the top of the app first.")
+
+    from googleapiclient.discovery import build
+    from googleapiclient.http import MediaIoBaseDownload
+
+    drive = build("drive", "v3", credentials=creds, cache_discovery=False)
+    meta = drive.files().get(fileId=file_id, fields="name,mimeType", supportsAllDrives=True).execute()
+    name = meta.get("name", f"drive_{file_id}")
+    mime = meta.get("mimeType", "")
+
+    buf = io.BytesIO()
+    if mime == "application/vnd.google-apps.document":
+        req = drive.files().export_media(
+            fileId=file_id,
+            mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        if not name.lower().endswith(".docx"):
+            name += ".docx"
+        out_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    elif mime == "application/vnd.google-apps.spreadsheet":
+        req = drive.files().export_media(
+            fileId=file_id,
+            mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        if not name.lower().endswith(".xlsx"):
+            name += ".xlsx"
+        out_mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    else:
+        req = drive.files().get_media(fileId=file_id, supportsAllDrives=True)
+        out_mime = mime
+
+    downloader = MediaIoBaseDownload(buf, req)
+    done = False
+    while not done:
+        _, done = downloader.next_chunk()
+
+    return buf.getvalue(), name, out_mime
+
+
+def extract_universal_text(raw: bytes, filename: str) -> str:
+    """Extracts structured plain text from PDF, DOCX/DOC, TXT/MD, XLSX/XLS, or CSV."""
+    import csv, io
+    low = (filename or "").lower().strip()
+
+    if low.endswith(".docx"):
+        d = docx.Document(io.BytesIO(raw))
+        parts = [p.text.strip() for p in d.paragraphs if p.text.strip()]
+        for tbl in d.tables:
+            for row in tbl.rows:
+                row_txt = " | ".join(c.text.strip() for c in row.cells if c.text.strip())
+                if row_txt:
+                    parts.append(row_txt)
+        return "\n".join(parts)
+
+    if low.endswith(".xlsx") or low.endswith(".xls"):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(io.BytesIO(raw), data_only=True)
+            lines = []
+            for sheet in wb.sheetnames:
+                ws = wb[sheet]
+                for row in ws.iter_rows(values_only=True):
+                    vals = [str(v).strip() for v in row if v is not None and str(v).strip()]
+                    if vals:
+                        lines.append(" | ".join(vals))
+            return "\n".join(lines)
+        except Exception:
+            import pandas as pd
+            xl = pd.ExcelFile(io.BytesIO(raw))
+            lines = []
+            for s in xl.sheet_names:
+                df = xl.parse(s).fillna("")
+                for _, r in df.iterrows():
+                    vals = [str(v).strip() for v in r.tolist() if str(v).strip()]
+                    if vals:
+                        lines.append(" | ".join(vals))
+            return "\n".join(lines)
+
+    if low.endswith(".csv"):
+        txt = raw.decode("utf-8", errors="ignore")
+        reader = csv.reader(io.StringIO(txt))
+        lines = []
+        for row in reader:
+            vals = [c.strip() for c in row if c and c.strip()]
+            if vals:
+                lines.append(" | ".join(vals))
+        return "\n".join(lines)
+
+    if low.endswith(".txt") or low.endswith(".md"):
+        return raw.decode("utf-8", errors="ignore")
+
+    if low.endswith(".doc"):
+        # Legacy binary .doc fallback: extract readable ASCII/UTF-8 text runs
+        txt = raw.decode("utf-8", errors="ignore")
+        if txt.count("\x00") > len(txt) * 0.2:
+            txt = re.sub(r"[^\x20-\x7E\r\n\t]", " ", raw.decode("latin-1", errors="ignore"))
+        return "\n".join(ln.strip() for ln in txt.splitlines() if len(ln.strip()) > 2)
+
+    # Default: PDF (.pdf)
+    for mod_name in ("pypdf", "PyPDF2"):
+        try:
+            mod = __import__(mod_name)
+            rdr = mod.PdfReader(io.BytesIO(raw))
+            return "\n".join((pg.extract_text() or "") for pg in rdr.pages)
+        except Exception:
+            pass
+    try:
+        import pdfplumber
+        with pdfplumber.open(io.BytesIO(raw)) as pdf:
+            return "\n".join((pg.extract_text() or "") for pg in pdf.pages)
+    except Exception:
+        raise RuntimeError(f"Unsupported or unreadable file format: {filename}")
+
+
+def ensure_structure_docx_bytes(raw: bytes, filename: str) -> bytes:
+    """Converts PDF, TXT, Excel, CSV, or legacy DOC structure files into a clean .docx for Layer 0."""
+    if (filename or "").lower().strip().endswith(".docx"):
+        return raw
+    text = extract_universal_text(raw, filename)
+    out_doc = docx.Document()
+    for line in text.splitlines():
+        for seg in line.split("|"):
+            seg_c = seg.strip()
+            if seg_c:
+                out_doc.add_paragraph(seg_c)
+    buf = io.BytesIO()
+    out_doc.save(buf)
+    return buf.getvalue()
+
