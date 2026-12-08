@@ -2748,8 +2748,8 @@ def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
                                     break
                         if uri:
                             chip_map[(title, r0 + r_off + 1, c0 + c_off + 1)] = uri.strip()
-    except Exception:
-        pass
+    except BaseException as _chip_err:
+        st.warning(f"Smart Chip metadata fallback (reading standard cell values): {_chip_err}")
     return chip_map
 
     if st.button("🔍 Scan Master Tracker Tabs", type="primary"):
@@ -2780,8 +2780,9 @@ def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
                     st.session_state.pop("batch_end_row", None)
             except HttpError as he:
                 st.error(f"Could not open tracker: {he}")
-            except Exception as exc:
+            except BaseException as exc:
                 st.error(f"Error reading Master Tracker: {exc}")
+                st.exception(exc)
 
     tracker = st.session_state.get("tracker_state")
     if not tracker:
