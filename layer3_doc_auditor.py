@@ -2493,6 +2493,41 @@ def render_global_syllabus_widget(drive_svc, key_prefix: str = "batch") -> tuple
 # ==============================================================================
 # MAIN STREAMLIT APPLICATION
 # ==============================================================================
+def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
+    """Returns {(sheet_title, row_1idx, col_1idx): uri} for Google Smart Chips & hyperlinks."""
+    chip_map = {}
+    if sheets_svc is None or not spreadsheet_id:
+        return chip_map
+    try:
+        resp = (
+            sheets_svc.spreadsheets()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                includeGridData=True,
+                fields="sheets(properties(title),data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri)))))))",
+            )
+            .execute()
+        )
+        for sh in resp.get("sheets", []):
+            title = sh.get("properties", {}).get("title", "")
+            for grid in sh.get("data", []):
+                r0 = int(grid.get("startRow", 0))
+                c0 = int(grid.get("startColumn", 0))
+                for r_off, r_obj in enumerate(grid.get("rowData", [])):
+                    for c_off, cell in enumerate(r_obj.get("values", [])):
+                        uri = cell.get("hyperlink") or ""
+                        if not uri:
+                            for run in cell.get("textFormatRuns", []):
+                                link_uri = run.get("format", {}).get("link", {}).get("uri", "")
+                                if link_uri:
+                                    uri = link_uri
+                                    break
+                        if uri:
+                            chip_map[(title, r0 + r_off + 1, c0 + c_off + 1)] = uri.strip()
+    except BaseException as _chip_err:
+        st.warning(f"Smart Chip metadata fallback (reading standard cell values): {_chip_err}")
+    return chip_map
+
 def main():
     _l4_render_layer5_sidebar_bridge()
     st.sidebar.header("⚙️ Layer-4 Configuration")
