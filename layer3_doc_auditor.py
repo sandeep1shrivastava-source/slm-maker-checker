@@ -2716,6 +2716,42 @@ def main():
         placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit",
     )
 
+
+def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
+    """Returns {(sheet_title, row_1idx, col_1idx): uri} for Google Smart Chips & hyperlinks."""
+    chip_map = {}
+    if sheets_svc is None or not spreadsheet_id:
+        return chip_map
+    try:
+        resp = (
+            sheets_svc.spreadsheets()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                includeGridData=True,
+                fields="sheets(properties(title),data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri)))))))",
+            )
+            .execute()
+        )
+        for sh in resp.get("sheets", []):
+            title = sh.get("properties", {}).get("title", "")
+            for grid in sh.get("data", []):
+                r0 = int(grid.get("startRow", 0))
+                c0 = int(grid.get("startColumn", 0))
+                for r_off, r_obj in enumerate(grid.get("rowData", [])):
+                    for c_off, cell in enumerate(r_obj.get("values", [])):
+                        uri = cell.get("hyperlink") or ""
+                        if not uri:
+                            for run in cell.get("textFormatRuns", []):
+                                link_uri = run.get("format", {}).get("link", {}).get("uri", "")
+                                if link_uri:
+                                    uri = link_uri
+                                    break
+                        if uri:
+                            chip_map[(title, r0 + r_off + 1, c0 + c_off + 1)] = uri.strip()
+    except Exception:
+        pass
+    return chip_map
+
     if st.button("🔍 Scan Master Tracker Tabs", type="primary"):
         tracker_id = extract_drive_id(tracker_url)
         if not tracker_id:
@@ -2731,13 +2767,17 @@ def main():
                     is_live_gsheet = meta.get("mimeType") == "application/vnd.google-apps.spreadsheet"
                     xl_buf, xl_name, _ = download_drive_file_bytes(drive_svc, tracker_id)
                     wb = openpyxl.load_workbook(xl_buf, data_only=True)
+                    chip_links = _extract_gsheet_smart_chip_links(sheets_svc, tracker_id) if is_live_gsheet else {}
                     st.session_state["tracker_state"] = {
                         "id": tracker_id,
                         "name": meta.get("name", xl_name),
                         "is_live_gsheet": is_live_gsheet,
                         "xl_bytes": xl_buf.getvalue(),
                         "sheet_names": wb.sheetnames,
+                        "chip_links": chip_links,
                     }
+                    st.session_state.pop("batch_start_row", None)
+                    st.session_state.pop("batch_end_row", None)
             except HttpError as he:
                 st.error(f"Could not open tracker: {he}")
             except Exception as exc:
@@ -2772,24 +2812,32 @@ def main():
 
     wb = openpyxl.load_workbook(io.BytesIO(tracker["xl_bytes"]), data_only=True)
     ws = wb[selected_tab]
-    all_rows = list(ws.iter_rows(values_only=True))
+    chip_links = tracker.get("chip_links", {})
+    all_cell_rows = list(ws.iter_rows(values_only=False))
 
-    if len(all_rows) < header_row_1idx:
+    if len(all_cell_rows) < header_row_1idx:
         st.warning("Selected tab has fewer rows than the specified Header Row Number.")
         st.stop()
 
     raw_headers = [
-        str(h).strip() if h is not None and str(h).strip() != "" else f"Column_{i+1}"
-        for i, h in enumerate(all_rows[header_row_1idx - 1])
+        str(c.value).strip() if c.value is not None and str(c.value).strip() != "" else f"Column_{i+1}"
+        for i, c in enumerate(all_cell_rows[header_row_1idx - 1])
     ]
-    data_rows = all_rows[header_row_1idx:]
+    data_cell_rows = all_cell_rows[header_row_1idx:]
 
     records = []
-    for offset, r_vals in enumerate(data_rows):
+    for offset, r_cells in enumerate(data_cell_rows):
         sheet_row_num = header_row_1idx + 1 + offset
         row_dict = {"_sheet_row": sheet_row_num}
         for c_i, h_name in enumerate(raw_headers):
-            row_dict[h_name] = r_vals[c_i] if c_i < len(r_vals) else None
+            if c_i >= len(r_cells):
+                row_dict[h_name] = None
+                continue
+            cell = r_cells[c_i]
+            chip_uri = chip_links.get((selected_tab, sheet_row_num, c_i + 1), "")
+            if not chip_uri and getattr(cell, "hyperlink", None) and getattr(cell.hyperlink, "target", None):
+                chip_uri = str(cell.hyperlink.target).strip()
+            row_dict[h_name] = chip_uri if chip_uri else cell.value
         records.append(row_dict)
 
     raw_df = pd.DataFrame(records)
