@@ -2528,6 +2528,64 @@ def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
         st.warning(f"Smart Chip metadata fallback (reading standard cell values): {_chip_err}")
     return chip_map
 
+
+import re as _xml_re
+import docx.document as _docx_doc
+import docx.text.paragraph as _docx_para
+import docx.text.run as _docx_run
+import docx.table as _docx_table
+
+_ILLEGAL_XML_RE = _xml_re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ud800-\udfff\ufffe\uffff]")
+
+def _clean_xml_str(val):
+    if val is None:
+        return ""
+    if not isinstance(val, str):
+        val = str(val)
+    return _ILLEGAL_XML_RE.sub("", val)
+
+_orig_add_para = _docx_para.Paragraph.insert_paragraph_before
+_orig_add_run = _docx_para.Paragraph.add_run
+_orig_para_text_fset = _docx_para.Paragraph.text.fset
+_orig_run_text_fset = _docx_run.Run.text.fset
+_orig_run_add_text = _docx_run.Run.add_text
+_orig_cell_text_fset = _docx_table._Cell.text.fset
+_orig_doc_add_heading = _docx_doc.Document.add_heading
+_orig_doc_add_paragraph = _docx_doc.Document.add_paragraph
+
+def _safe_insert_para(self, text=None, style=None):
+    return _orig_add_para(self, _clean_xml_str(text) if text is not None else None, style=style)
+
+def _safe_add_run(self, text=None, style=None):
+    return _orig_add_run(self, _clean_xml_str(text) if text is not None else None, style=style)
+
+def _safe_para_text(self, text):
+    _orig_para_text_fset(self, _clean_xml_str(text))
+
+def _safe_run_text(self, text):
+    _orig_run_text_fset(self, _clean_xml_str(text))
+
+def _safe_run_add_text(self, text):
+    return _orig_run_add_text(self, _clean_xml_str(text))
+
+def _safe_cell_text(self, text):
+    _orig_cell_text_fset(self, _clean_xml_str(text))
+
+def _safe_doc_add_heading(self, text="", level=1):
+    return _orig_doc_add_heading(self, _clean_xml_str(text), level=level)
+
+def _safe_doc_add_paragraph(self, text="", style=None):
+    return _orig_doc_add_paragraph(self, _clean_xml_str(text), style=style)
+
+_docx_para.Paragraph.insert_paragraph_before = _safe_insert_para
+_docx_para.Paragraph.add_run = _safe_add_run
+_docx_para.Paragraph.text = property(_docx_para.Paragraph.text.fget, _safe_para_text)
+_docx_run.Run.text = property(_docx_run.Run.text.fget, _safe_run_text)
+_docx_run.Run.add_text = _safe_run_add_text
+_docx_table._Cell.text = property(_docx_table._Cell.text.fget, _safe_cell_text)
+_docx_doc.Document.add_heading = _safe_doc_add_heading
+_docx_doc.Document.add_paragraph = _safe_doc_add_paragraph
+
 def main():
     _l4_render_layer5_sidebar_bridge()
     st.sidebar.header("⚙️ Layer-4 Configuration")
