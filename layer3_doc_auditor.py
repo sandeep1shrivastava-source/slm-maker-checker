@@ -2711,48 +2711,18 @@ def main():
         st.stop()
 
     st.subheader("Step 1: Connect Master Tracker (Live Google Sheet or Drive Excel)")
-    tracker_url = st.text_input(
+    c_url, c_sbtn = st.columns([4, 1.3])
+    tracker_url = c_url.text_input(
         "Paste Google Sheet or Drive Excel URL:",
+        value="https://docs.google.com/spreadsheets/d/1xBS8rMzA6V7Vg2AoW8LyZBbb622FEP2AqLGpVan-7kM/edit?usp=sharing",
         placeholder="https://docs.google.com/spreadsheets/d/1AbC.../edit",
+        key="l4_master_tracker_url_input",
     )
-
-
-def _extract_gsheet_smart_chip_links(sheets_svc, spreadsheet_id: str) -> dict:
-    """Returns {(sheet_title, row_1idx, col_1idx): uri} for Google Smart Chips & hyperlinks."""
-    chip_map = {}
-    if sheets_svc is None or not spreadsheet_id:
-        return chip_map
-    try:
-        resp = (
-            sheets_svc.spreadsheets()
-            .get(
-                spreadsheetId=spreadsheet_id,
-                includeGridData=True,
-                fields="sheets(properties(title),data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri)))))))",
-            )
-            .execute()
-        )
-        for sh in resp.get("sheets", []):
-            title = sh.get("properties", {}).get("title", "")
-            for grid in sh.get("data", []):
-                r0 = int(grid.get("startRow", 0))
-                c0 = int(grid.get("startColumn", 0))
-                for r_off, r_obj in enumerate(grid.get("rowData", [])):
-                    for c_off, cell in enumerate(r_obj.get("values", [])):
-                        uri = cell.get("hyperlink") or ""
-                        if not uri:
-                            for run in cell.get("textFormatRuns", []):
-                                link_uri = run.get("format", {}).get("link", {}).get("uri", "")
-                                if link_uri:
-                                    uri = link_uri
-                                    break
-                        if uri:
-                            chip_map[(title, r0 + r_off + 1, c0 + c_off + 1)] = uri.strip()
-    except BaseException as _chip_err:
-        st.warning(f"Smart Chip metadata fallback (reading standard cell values): {_chip_err}")
-    return chip_map
-
-    if st.button("🔍 Scan Master Tracker Tabs", type="primary"):
+    c_sbtn.markdown("<div style='height:28px'></div>", unsafe_allow_html=True)
+    scan_clicked = c_sbtn.button("🔍 Scan Tabs", type="primary", use_container_width=True, key="l4_scan_master_tracker_btn")
+    _cur_tid = extract_drive_id(tracker_url)
+    _loaded_tid = st.session_state.get("tracker_state", {}).get("id", "")
+    if scan_clicked or (_cur_tid and _cur_tid != _loaded_tid):
         tracker_id = extract_drive_id(tracker_url)
         if not tracker_id:
             st.error("Please paste a valid Google Sheets or Google Drive Excel URL.")
