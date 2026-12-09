@@ -284,7 +284,14 @@ def build_surgical_fixit_docx(title: str, subject: str, fixit_payload: dict) -> 
 
     buf = io.BytesIO()
     doc.save(buf)
-    return buf.getvalue()
+    out_bytes = buf.getvalue()
+    if return_tuple:
+        return (
+            out_bytes,
+            ".docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+    return out_bytes
 
 import pptx
 
@@ -622,10 +629,22 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     }
 
 
-def build_updated_manuscript_bytes(orig_bytes: bytes, title: str, payload: dict) -> bytes:
+def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
     from docx.shared import Inches, Pt, RGBColor
     from docx.oxml import parse_xml
     from docx.oxml.ns import nsdecls
+
+    # Support both 5-arg (orig_bytes, orig_fname, title, subject, payload) -> (bytes, ext, mime)
+    # and legacy 3-arg (orig_bytes, title, payload) -> bytes
+    return_tuple = False
+    if len(args) == 4:
+        _orig_fname, title, _subject, payload = args
+        return_tuple = True
+    elif len(args) == 2:
+        title, payload = args
+    else:
+        raise TypeError(f"build_updated_manuscript_bytes() expected 3 or 5 arguments, got {1 + len(args)}")
+    payload = payload or {}
 
     doc = docx.Document(io.BytesIO(orig_bytes))
     clean_hdr_title = payload.get("clean_title") or title
