@@ -397,6 +397,10 @@ with tab_batch:
                     latest_ms_col = next((raw_headers[lower_h_scan.index(k)] for k in ("updated manuscript v2 link", "latest manuscript link", "layer-5 remediated link") if k in lower_h_scan), None)
                     latest_rp_col = raw_headers[lower_h_scan.index("latest qa report link")] if "latest qa report link" in lower_h_scan else None
                     hist_col_existing = raw_headers[lower_h_scan.index("audit & remediation history")] if "audit & remediation history" in lower_h_scan else None
+                    deliv_col_existing = next(
+                        (raw_headers[i] for i, h in enumerate(lower_h_scan) if any(k in h for k in ("deliverable", "content type", "document type", "doc type", "asset type", "format", "output type"))),
+                        None,
+                    )
 
                     preview_records = []
                     for offset, rvals in enumerate(data_rows):
@@ -412,11 +416,20 @@ with tab_batch:
                             continue
                         ready = bool(extract_drive_id(ms_u) and extract_drive_id(rp_u))
                         gate_lbl = "READY (Manuscript + L4 Report)" if ready else "LOCKED (Missing L4 Report or Link)"
+                        _raw_deliv_cell = _cell(rvals, deliv_col_existing, sheet_r) if deliv_col_existing else ""
+                        _raw_topic_cell = _cell(rvals, col_topic, sheet_r) or f"Row_{sheet_r}"
+                        _detected_dtype = classify_requested_deliverable_type(
+                            deliverable_col_val=_raw_deliv_cell,
+                            topic_title=_raw_topic_cell,
+                            orig_filename="",
+                            force_all=bool(st.session_state.get("l5_gen_all_deliv_for_slm", False)),
+                        )
                         preview_records.append({
                             "Select": ready,
                             "Sheet Row": sheet_r,
                             "Subject": _cell(rvals, col_subj, sheet_r) or "General",
-                            "Topic / Unit": _cell(rvals, col_topic, sheet_r) or f"Row_{sheet_r}",
+                            "Topic / Unit": _raw_topic_cell,
+                            "Deliverable": _raw_deliv_cell or _detected_dtype,
                             "Layer-4 Status": _cell(rvals, col_l4st, sheet_r),
                             "Gate Check": gate_lbl,
                             "_ms_url": ms_u,
@@ -425,6 +438,8 @@ with tab_batch:
                             "_univ": _cell(rvals, col_univ, sheet_r) or brand_cfg["name"],
                             "_prog": _cell(rvals, col_prog, sheet_r) or "Program",
                             "_sem": _cell(rvals, col_sem, sheet_r) or "Semester",
+                            "_deliv_type": _raw_deliv_cell,
+                            "_raw_topic": _raw_topic_cell,
                         })
 
                     if preview_records:
@@ -545,8 +560,8 @@ with tab_batch:
                                         )
                                         _row_deliv_type = classify_requested_deliverable_type(
                                             deliverable_col_val=_raw_deliv_hint,
-                                            topic_title=topic,
-                                            orig_filename=m_fname,
+                                            topic_title=f"{item.get('_raw_topic', '')} {topic}",
+                                            orig_filename=f"{m_fname} {r_fname}",
                                             force_all=bool(gen_all_deliv_for_slm),
                                         )
                                         if m_fname.lower().endswith((".xlsx", ".xlsm")):
