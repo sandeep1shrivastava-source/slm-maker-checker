@@ -271,6 +271,42 @@ api_keys = {
     "anthropic": str(st.secrets.get("ANTHROPIC_API_KEY", "")).strip(),
 }
 
+
+def _extract_l5_smart_chip_links(sheets_svc, spreadsheet_id: str, tab_title: str) -> dict:
+    """Returns {(row_1idx, col_1idx): uri} for Google Smart Chips & hyperlinks in a sheet tab."""
+    chip_map = {}
+    if sheets_svc is None or not spreadsheet_id or not tab_title:
+        return chip_map
+    try:
+        resp = (
+            sheets_svc.spreadsheets()
+            .get(
+                spreadsheetId=spreadsheet_id,
+                ranges=[f"'{tab_title}'"],
+                includeGridData=True,
+                fields="sheets(data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri)))))))",
+            )
+            .execute()
+        )
+        for sh in resp.get("sheets", []):
+            for grid in sh.get("data", []):
+                r0 = int(grid.get("startRow", 0))
+                c0 = int(grid.get("startColumn", 0))
+                for r_off, r_obj in enumerate(grid.get("rowData", [])):
+                    for c_off, cell in enumerate(r_obj.get("values", [])):
+                        uri = cell.get("hyperlink") or ""
+                        if not uri:
+                            for run in cell.get("textFormatRuns", []):
+                                link_uri = run.get("format", {}).get("link", {}).get("uri", "")
+                                if link_uri:
+                                    uri = link_uri
+                                    break
+                        if uri:
+                            chip_map[(r0 + r_off + 1, c0 + c_off + 1)] = uri.strip()
+    except BaseException:
+        pass
+    return chip_map
+
 tab_batch, tab_mcq, tab_slm, tab_book, tab_subj = st.tabs(["1. Layer-5 Batch Tracker (Post-Layer-4 Audit)", "2. Single MCQ / QB Remediator (.xlsx)", "3. Aspect 1: Single Unit and PPTX Studio", "4. Aspect 2: 1-to-N Complete Book Compiler", "5. Aspect 3: Subject-Wide Cumulative QA"])
 
 with tab_batch:
@@ -321,10 +357,21 @@ with tab_batch:
                     col_sem = c_m7.selectbox("Semester Column", none_opts, index=guess_idx(["semester", "sem", "term"], True), key="l5_col_sem")
                     col_l4st = c_m8.selectbox("Layer-4 Audit Status Column", none_opts, index=guess_idx(["audit status", "status"], True), key="l5_col_l4st")
 
-                    def _cell(row_vals, col_name):
+                    _l5_chips = _extract_l5_smart_chip_links(sheets_svc, tracker_id, selected_tab)
+                    bypass_l4_gate = st.checkbox(
+                        "Allow Direct Remediation Without Layer-4 Report Link (Unlock rows that have a valid Manuscript Link)",
+                        value=False,
+                        key="l5_bypass_l4_gate",
+                    )
+
+                    def _cell(row_vals, col_name, sheet_row_1idx: int = 0):
                         if not col_name or col_name == "(None)":
                             return ""
                         ci = raw_headers.index(col_name)
+                        if sheet_row_1idx > 0:
+                            chip_u = _l5_chips.get((sheet_row_1idx, ci + 1), "")
+                            if chip_u:
+                                return chip_u
                         return str(row_vals[ci]).strip() if ci < len(row_vals) else ""
 
                     lower_h_scan = [h.lower() for h in raw_headers]
@@ -335,29 +382,36 @@ with tab_batch:
                     preview_records = []
                     for offset, rvals in enumerate(data_rows):
                         sheet_r = hdr_row_1idx + 1 + offset
-                        orig_ms_u = _cell(rvals, col_ms)
-                        prev_l5_u = _cell(rvals, latest_ms_col) if latest_ms_col else ""
+                        orig_ms_u = _cell(rvals, col_ms, sheet_r)
+                        prev_l5_u = _cell(rvals, latest_ms_col, sheet_r) if latest_ms_col else ""
                         ms_u = orig_ms_u if st.session_state.get("l5_force_orig", True) else (prev_l5_u if extract_drive_id(prev_l5_u) else orig_ms_u)
-                        prev_rp_u = _cell(rvals, latest_rp_col) if latest_rp_col else ""
-                        rp_u = prev_rp_u if extract_drive_id(prev_rp_u) else _cell(rvals, col_rep)
-                        hist_txt = _cell(rvals, hist_col_existing) if hist_col_existing else ""
+                        prev_rp_u = _cell(rvals, latest_rp_col, sheet_r) if latest_rp_col else ""
+                        rp_u = prev_rp_u if extract_drive_id(prev_rp_u) else _cell(rvals, col_rep, sheet_r)
+                        hist_txt = _cell(rvals, hist_col_existing, sheet_r) if hist_col_existing else ""
                         cycle_num = hist_txt.count("[Layer-5 v") + 1
                         if not ms_u and not rp_u:
                             continue
-                        ready = bool(extract_drive_id(ms_u) and extract_drive_id(rp_u))
+                        has_ms = bool(extract_drive_id(ms_u))
+                        has_rp = bool(extract_drive_id(rp_u))
+                        ready = has_ms and (has_rp or bypass_l4_gate)
+                        gate_lbl = (
+                            "READY (Manuscript + L4 Report)"
+                            if (has_ms and has_rp)
+                            else ("READY (Direct Manuscript Mode)" if ready else "LOCKED (Missing L4 Report or Link)")
+                        )
                         preview_records.append({
                             "Select": ready,
                             "Sheet Row": sheet_r,
-                            "Subject": _cell(rvals, col_subj) or "General",
-                            "Topic / Unit": _cell(rvals, col_topic) or f"Row_{sheet_r}",
-                            "Layer-4 Status": _cell(rvals, col_l4st),
-                            "Gate Check": "READY (Manuscript + L4 Report)" if ready else "LOCKED (Missing L4 Report or Link)",
+                            "Subject": _cell(rvals, col_subj, sheet_r) or "General",
+                            "Topic / Unit": _cell(rvals, col_topic, sheet_r) or f"Row_{sheet_r}",
+                            "Layer-4 Status": _cell(rvals, col_l4st, sheet_r),
+                            "Gate Check": gate_lbl,
                             "_ms_url": ms_u,
                             "_rep_url": rp_u,
                             "_cycle_num": cycle_num,
-                            "_univ": _cell(rvals, col_univ) or brand_cfg["name"],
-                            "_prog": _cell(rvals, col_prog) or "Program",
-                            "_sem": _cell(rvals, col_sem) or "Semester",
+                            "_univ": _cell(rvals, col_univ, sheet_r) or brand_cfg["name"],
+                            "_prog": _cell(rvals, col_prog, sheet_r) or "Program",
+                            "_sem": _cell(rvals, col_sem, sheet_r) or "Semester",
                         })
 
                     if preview_records:
