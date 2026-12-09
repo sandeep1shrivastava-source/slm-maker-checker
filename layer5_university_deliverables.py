@@ -533,12 +533,17 @@ def load_university_templates_from_drive_folder(
                 ).execute()
                 for sf in sub_res.get("files", []):
                     if sf.get("mimeType") in allowed_mimes or sf.get("name", "").lower().endswith((".docx", ".pptx")):
+                        _sf_n = sf.get("name", "")
+                        _sf_u = _sf_n.upper()
+                        _sf_dt = "PPT" if ("PPT" in _sf_u or _sf_n.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _sf_u else ("MISCONCEPTION" if "MIS" in _sf_u else "DOCX"))
                         registry.setdefault(fname.strip().lower(), []).append(
-                            {"template_url": f"https://drive.google.com/open?id={sf['id']}", "target_col": ""}
+                            {"template_url": f"https://drive.google.com/open?id={sf['id']}", "target_col": "", "template_name": _sf_n, "deliverable_type": _sf_dt}
                         )
             elif mime in allowed_mimes or fname.lower().endswith((".docx", ".pptx")):
+                _rf_u = fname.upper()
+                _rf_dt = "PPT" if ("PPT" in _rf_u or fname.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _rf_u else ("MISCONCEPTION" if "MIS" in _rf_u else "DOCX"))
                 registry.setdefault("*", []).append(
-                    {"template_url": f"https://drive.google.com/open?id={fid}", "target_col": ""}
+                    {"template_url": f"https://drive.google.com/open?id={fid}", "target_col": "", "template_name": fname, "deliverable_type": _rf_dt}
                 )
     except Exception:
         pass
@@ -626,7 +631,7 @@ def run_university_deliverables_for_row(
     if _req_t != "ALL":
         _filtered_tpls = []
         for _t_item in matched_templates:
-            _t_hint = f"{_t_item.get('deliverable_type', '')} {_t_item.get('template_name', '')}".upper()
+            _t_hint = f"{_t_item.get('deliverable_type', '')} {_t_item.get('template_name', '')} {_t_item.get('target_col', '')}".upper()
             if _req_t == "PPT" and ("PPT" in _t_hint or _t_item.get("template_name", "").lower().endswith(".pptx")):
                 _filtered_tpls.append(_t_item)
             elif _req_t == "FAQ" and "FAQ" in _t_hint:

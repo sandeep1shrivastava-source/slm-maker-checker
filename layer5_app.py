@@ -704,6 +704,10 @@ with tab_batch:
                                                 if not _src_upd_id:
                                                     raise ValueError("No existing Updated Manuscript link found in Layer-5 Remediated Link or Manuscript Link.")
                                                 _upd_bytes_existing, _upd_fname_existing = download_drive_file_bytes(drive_svc, _src_upd_id)
+                                                if _upd_fname_existing.lower().endswith(".pptx"):
+                                                    _fallback_ms_id = extract_drive_id(item.get("_ms_url", item.get("Manuscript Link", "")))
+                                                    if _fallback_ms_id and _fallback_ms_id != _src_upd_id:
+                                                        _upd_bytes_existing, _upd_fname_existing = download_drive_file_bytes(drive_svc, _fallback_ms_id)
                                                 _extra_links = run_university_deliverables_for_row(
                                                     drive_svc=drive_svc,
                                                     sheets_svc=sheets_svc,
@@ -725,6 +729,7 @@ with tab_batch:
                                                     ai_provider=ai_provider,
                                                     api_keys=api_keys,
                                                     template_registry=_univ_tpl_registry,
+                                                    target_deliverable_type=_row_deliv_type,
                                                 )
                                                 _gen_summary = ", ".join(f"{k}" for k in _extra_links.keys()) or "No matching templates"
                                                 batch_logs.append({
