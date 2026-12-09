@@ -17,6 +17,7 @@ from layer5_content_enhancer import (
 from layer5_university_deliverables import (
     load_university_template_registry,
     load_university_templates_from_drive_folder,
+    classify_requested_deliverable_type,
     run_university_deliverables_for_row,
 )
 from layer5_cloud import (
@@ -250,6 +251,12 @@ with st.sidebar:
         value="",
         placeholder="https://drive.google.com/drive/folders/...",
         key="l5_univ_repo_folder_url",
+    )
+    gen_all_deliv_for_slm = st.checkbox(
+        "Also generate all university templates (FAQ, Misconceptions, PPT) for SLM rows",
+        value=False,
+        key="l5_gen_all_deliv_for_slm",
+        help="When unchecked (default), each row generates ONLY its own deliverable type (SLM -> SLM only, PPT -> PPT template only, FAQ -> FAQ template only, Misconception -> Misconception template only).",
     )
     target_folder_id = extract_drive_id(target_drive_url)
 
@@ -531,6 +538,17 @@ with tab_batch:
                                         hierarchy = [item["_univ"], item["_prog"], item["_sem"], subj, "Layer-5 Updated Manuscripts"]
 
                                         cyc_n = item.get("_cycle_num", 1)
+                                        _raw_deliv_hint = " ".join(
+                                            str(item.get(k, ""))
+                                            for k in ("Deliverable", "Deliverable Type", "Content Type", "Format", "Document Type", "Type", "_deliv_type")
+                                            if item.get(k)
+                                        )
+                                        _row_deliv_type = classify_requested_deliverable_type(
+                                            deliverable_col_val=_raw_deliv_hint,
+                                            topic_title=topic,
+                                            orig_filename=m_fname,
+                                            force_all=bool(gen_all_deliv_for_slm),
+                                        )
                                         if m_fname.lower().endswith((".xlsx", ".xlsm")):
                                             def _batch_mcq_llm_fn(batch_items, rep_dict):
                                                 items_payload = [
@@ -703,6 +721,52 @@ with tab_batch:
                                                 })
                                                 continue
 
+                                            if _univ_tpl_registry and _row_deliv_type in ("PPT", "FAQ", "MISCONCEPTION"):
+                                                _extra_links = run_university_deliverables_for_row(
+                                                    drive_svc=drive_svc,
+                                                    sheets_svc=sheets_svc,
+                                                    spreadsheet_id=tracker_id,
+                                                    tab_name=selected_tab,
+                                                    header_row_1idx=hdr_row_1idx,
+                                                    data_row_1idx=s_row,
+                                                    headers_list=None,
+                                                    university_name=item.get("_univ", item.get("University", "")),
+                                                    program_name=item.get("_prog", item.get("Program", "")),
+                                                    subject_name=subj,
+                                                    topic_title=topic,
+                                                    orig_filename=m_fname,
+                                                    updated_manuscript_bytes=m_bytes,
+                                                    target_folder_id=target_folder_id,
+                                                    hierarchy=hierarchy,
+                                                    cycle_num=cyc_n,
+                                                    ts_str=ts,
+                                                    ai_provider=ai_provider,
+                                                    api_keys=api_keys,
+                                                    template_registry=_univ_tpl_registry,
+                                                    target_deliverable_type=_row_deliv_type,
+                                                )
+                                                _first_lnk = next(iter(_extra_links.values()), "")
+                                                _gen_lbl = ", ".join(_extra_links.keys()) or _row_deliv_type
+                                                st_lbl = f"{_gen_lbl} Generated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
+                                                hist_line = f"[Layer-5 v{cyc_n} | {ts} | {st_lbl}] {_first_lnk}"
+                                                sync_layer5_sheet_row(
+                                                    sheets_svc=sheets_svc,
+                                                    spreadsheet_id=tracker_id,
+                                                    tab_name=selected_tab,
+                                                    header_row_1idx=hdr_row_1idx,
+                                                    data_row_1idx=s_row,
+                                                    l5_link_col_0idx=l5_link_idx,
+                                                    l5_status_col_0idx=l5_stat_idx,
+                                                    remediated_link=_first_lnk,
+                                                    status_text=st_lbl,
+                                                    write_headers=(write_l5_hdrs and step_i == 1),
+                                                    history_col_0idx=hist_idx,
+                                                    history_entry=hist_line,
+                                                    write_history_header=(write_hist_hdr and step_i == 1),
+                                                )
+                                                batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": _first_lnk})
+                                                continue
+
                                             if ai_provider.startswith("Deterministic"):
                                                 pl = fb
                                             else:
@@ -769,6 +833,7 @@ with tab_batch:
                                                 ai_provider=ai_provider,
                                                 api_keys=api_keys,
                                                 template_registry=_univ_tpl_registry,
+                                                target_deliverable_type=_row_deliv_type,
                                             )
                                         batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": drv_link})
                                     except Exception as row_err:

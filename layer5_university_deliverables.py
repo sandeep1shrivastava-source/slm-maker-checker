@@ -545,6 +545,28 @@ def load_university_templates_from_drive_folder(
     return registry
 
 
+
+def classify_requested_deliverable_type(
+    deliverable_col_val: str = "",
+    topic_title: str = "",
+    orig_filename: str = "",
+    force_all: bool = False,
+) -> str:
+    """Return canonical deliverable type for a row: 'SLM', 'PPT', 'FAQ', 'MISCONCEPTION', or 'ALL'."""
+    if force_all:
+        return "ALL"
+    combined = f"{deliverable_col_val} {topic_title} {orig_filename}".lower()
+    if any(k in combined for k in ("all deliverable", "all template", "full pack")):
+        return "ALL"
+    if re.search(r"\b(ppt|pptx|presentation|slide|slides|deck)\b", combined):
+        return "PPT"
+    if re.search(r"\b(faq|faqs|frequently asked)\b", combined):
+        return "FAQ"
+    if re.search(r"\b(misconception|misconceptions|mis)\b", combined):
+        return "MISCONCEPTION"
+    return "SLM"
+
+
 def run_university_deliverables_for_row(
     drive_svc: Any,
     sheets_svc: Any,
@@ -566,6 +588,7 @@ def run_university_deliverables_for_row(
     ai_provider: str = "Deterministic Offline Scaffolding",
     api_keys: Optional[Dict[str, str]] = None,
     template_registry: Optional[Dict[str, List[Dict[str, str]]]] = None,
+    target_deliverable_type: str = "ALL",
 ) -> Dict[str, str]:
     """
     Auto-discriminates every template in the Drive Repository folder, builds each deliverable from the
@@ -597,7 +620,24 @@ def run_university_deliverables_for_row(
     if not matched_templates:
         return outputs
 
-    upd_text = extract_manuscript_text(updated_manuscript_bytes, f"{topic_title}.docx")
+    _req_t = (target_deliverable_type or "ALL").strip().upper()
+    if _req_t == "SLM":
+        return outputs
+    if _req_t != "ALL":
+        _filtered_tpls = []
+        for _t_item in matched_templates:
+            _t_hint = f"{_t_item.get('deliverable_type', '')} {_t_item.get('template_name', '')}".upper()
+            if _req_t == "PPT" and ("PPT" in _t_hint or _t_item.get("template_name", "").lower().endswith(".pptx")):
+                _filtered_tpls.append(_t_item)
+            elif _req_t == "FAQ" and "FAQ" in _t_hint:
+                _filtered_tpls.append(_t_item)
+            elif _req_t == "MISCONCEPTION" and ("MIS" in _t_hint or "MISCONCEPTION" in _t_hint):
+                _filtered_tpls.append(_t_item)
+        matched_templates = _filtered_tpls
+        if not matched_templates:
+            return outputs
+
+    upd_text = extract_manuscript_text(updated_manuscript_bytes, orig_filename or f"{topic_title}.docx")
     mod_lbl = _extract_module_label(topic_title, orig_filename)
     safe_subj = sanitize_drive_name(subject_name, "Subject")
     safe_top = sanitize_drive_name(os.path.splitext(topic_title.strip())[0], "Module")
