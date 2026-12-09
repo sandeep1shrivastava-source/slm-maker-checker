@@ -630,6 +630,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
 
 
 def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
+    import docx
     from docx.shared import Inches, Pt, RGBColor
     from docx.oxml import parse_xml
     from docx.oxml.ns import nsdecls
