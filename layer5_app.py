@@ -741,7 +741,7 @@ with tab_batch:
                                                 })
                                                 continue
 
-                                            if _univ_tpl_registry and _row_deliv_type in ("PPT", "FAQ", "MISCONCEPTION"):
+                                            if _univ_tpl_registry and _row_deliv_type in ("SLM", "PPT", "FAQ", "MISCONCEPTION"):
                                                 _extra_links = run_university_deliverables_for_row(
                                                     drive_svc=drive_svc,
                                                     sheets_svc=sheets_svc,
@@ -765,27 +765,28 @@ with tab_batch:
                                                     template_registry=_univ_tpl_registry,
                                                     target_deliverable_type=_row_deliv_type,
                                                 )
-                                                _first_lnk = next(iter(_extra_links.values()), "")
-                                                _gen_lbl = ", ".join(_extra_links.keys()) or _row_deliv_type
-                                                st_lbl = f"{_gen_lbl} Generated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
-                                                hist_line = f"[Layer-5 v{cyc_n} | {ts} | {st_lbl}] {_first_lnk}"
-                                                sync_layer5_sheet_row(
-                                                    sheets_svc=sheets_svc,
-                                                    spreadsheet_id=tracker_id,
-                                                    tab_name=selected_tab,
-                                                    header_row_1idx=hdr_row_1idx,
-                                                    data_row_1idx=s_row,
-                                                    l5_link_col_0idx=l5_link_idx,
-                                                    l5_status_col_0idx=l5_stat_idx,
-                                                    remediated_link=_first_lnk,
-                                                    status_text=st_lbl,
-                                                    write_headers=(write_l5_hdrs and step_i == 1),
-                                                    history_col_0idx=hist_idx,
-                                                    history_entry=hist_line,
-                                                    write_history_header=(write_hist_hdr and step_i == 1),
-                                                )
-                                                batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": _first_lnk})
-                                                continue
+                                                if _extra_links:
+                                                    _first_lnk = next(iter(_extra_links.values()), "")
+                                                    _gen_lbl = ", ".join(_extra_links.keys()) or _row_deliv_type
+                                                    st_lbl = f"{_gen_lbl} Generated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
+                                                    hist_line = f"[Layer-5 v{cyc_n} | {ts} | {st_lbl}] {_first_lnk}"
+                                                    sync_layer5_sheet_row(
+                                                        sheets_svc=sheets_svc,
+                                                        spreadsheet_id=tracker_id,
+                                                        tab_name=selected_tab,
+                                                        header_row_1idx=hdr_row_1idx,
+                                                        data_row_1idx=s_row,
+                                                        l5_link_col_0idx=l5_link_idx,
+                                                        l5_status_col_0idx=l5_stat_idx,
+                                                        remediated_link=_first_lnk,
+                                                        status_text=st_lbl,
+                                                        write_headers=(write_l5_hdrs and step_i == 1),
+                                                        history_col_0idx=hist_idx,
+                                                        history_entry=hist_line,
+                                                        write_history_header=(write_hist_hdr and step_i == 1),
+                                                    )
+                                                    batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": _first_lnk})
+                                                    continue
 
                                             if ai_provider.startswith("Deterministic"):
                                                 pl = fb

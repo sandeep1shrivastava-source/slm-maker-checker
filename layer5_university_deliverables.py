@@ -17,230 +17,212 @@ def _extract_module_label(topic: str, filename: str = "") -> str:
     return "MODULE  1"
 
 
-def inspect_template_signature(
-    tpl_bytes: bytes, tpl_filename: str = "", target_col: str = ""
-) -> Dict[str, Any]:
-    """
-    Auto-discriminates any university template (.pptx or .docx) by inspecting its MIME/extension,
-    internal table labels, headings, and filename—eliminating manual key matching.
-    """
-    import docx
+def inspect_template_signature(template_bytes: bytes, filename: str, target_col: str = "") -> Dict[str, Any]:
+    """Detect template type (PPTX vs DOCX SLM vs DOCX table-box vs DOCX narrative) and target deliverable tag."""
+    low_name = (filename or "").lower()
+    low_col = (target_col or "").lower()
+    hint = f"{low_name} {low_col}"
 
-    fname_l = (tpl_filename or "").lower()
-    col_l = (target_col or "").lower()
-
-    # 1. Presentation template (.pptx)
-    if fname_l.endswith(".pptx") or (tpl_bytes[:2] == b"PK" and b"ppt/presentation.xml" in tpl_bytes[:4096]):
-        return {"kind": "PPTX", "tag": "PPT", "item_label": "Slide", "body_label": "Bullets", "pair_count": 12}
-
-    # 2. Word template (.docx) — inspect internal table structure
-    try:
-        doc = docx.Document(io.BytesIO(tpl_bytes))
-        if doc.tables:
-            tbl = doc.tables[0]
-            row_labels = [
-                _clean_xml_str(r.cells[0].text).lower()
-                for r in tbl.rows[1:]
-                if len(r.cells) >= 2
-            ]
-            joined_labels = " | ".join(row_labels)
-            pair_count = max(1, len(row_labels) // 2)
-
-            if "misconception" in joined_labels or "clarification" in joined_labels or "misc" in fname_l or "misc" in col_l:
-                return {
-                    "kind": "DOCX_PAIR_TABLE",
-                    "subtype": "MISCONCEPTION",
-                    "tag": "Misconceptions",
-                    "item_label": "Misconception",
-                    "body_label": "Explanation",
-                    "body_prefix_text": "Clarification: ",
-                    "pair_count": pair_count,
-                }
-
-            if "question" in joined_labels or "faq" in fname_l or "faq" in col_l:
-                return {
-                    "kind": "DOCX_PAIR_TABLE",
-                    "subtype": "FAQ",
-                    "tag": "FAQ",
-                    "item_label": "Question",
-                    "body_label": "Answer",
-                    "body_prefix_text": "",
-                    "pair_count": pair_count,
-                }
-
-            # Generic 2-column paired university template (e.g., Case Study / Analysis, Scenario / Solution)
-            first_item_lbl = re.sub(r"\s*\d+\s*$", "", _clean_xml_str(tbl.rows[1].cells[0].text)) if len(tbl.rows) > 1 else "Item"
-            first_body_lbl = _clean_xml_str(tbl.rows[2].cells[0].text) if len(tbl.rows) > 2 else "Details"
-            clean_tag = re.sub(r"[^A-Za-z0-9]+", "_", first_item_lbl or os.path.splitext(tpl_filename)[0] or "Deliverable").strip("_")
-            return {
-                "kind": "DOCX_PAIR_TABLE",
-                "subtype": "CUSTOM_PAIR",
-                "tag": clean_tag or "Deliverable",
-                "item_label": first_item_lbl or "Item",
-                "body_label": first_body_lbl or "Explanation",
-                "body_prefix_text": "",
-                "pair_count": pair_count,
-            }
-    except Exception:
-        pass
-
-    # 3. Narrative / non-table .docx template
-    base_tag = re.sub(r"[^A-Za-z0-9]+", "_", os.path.splitext(tpl_filename)[0] or target_col or "Companion_Doc").strip("_")
-    return {"kind": "DOCX_NARRATIVE", "subtype": "NARRATIVE", "tag": base_tag or "Companion_Doc", "pair_count": 5}
-
-
-def _build_deliverable_content_offline(
-    updated_text: str, title: str, subject: str, module_lbl: str, sig: Dict[str, Any]
-) -> Dict[str, Any]:
-    clean_lines = [
-        _clean_xml_str(ln)
-        for ln in (updated_text or "").splitlines()
-        if len(_clean_xml_str(ln)) >= 35
-    ]
-    headings = [
-        _clean_xml_str(ln)
-        for ln in (updated_text or "").splitlines()
-        if 6 <= len(_clean_xml_str(ln)) <= 85 and not _clean_xml_str(ln).endswith(".")
-    ]
-    topic_label = _clean_xml_str(title) or _clean_xml_str(subject) or "Core Concepts"
-    n_items = max(1, int(sig.get("pair_count", 5)))
-    subtype = sig.get("subtype", "FAQ")
-
-    pairs: List[Tuple[str, str]] = []
-    if subtype == "MISCONCEPTION":
-        base_misc = [
-            (
-                f"{topic_label} is purely theoretical and has limited practical applicability in day-to-day operations.",
-                f"Clarification: {topic_label} directly informs operational workflows, resource allocation, and measurable performance outcomes across {subject or 'modern organizations'}.",
-            ),
-            (
-                f"A single standardized approach to {topic_label} works identically across all organizational contexts.",
-                f"Clarification: Effective application requires adapting frameworks to industry scale, regulatory requirements, and institutional objectives rather than applying rigid one-size-fits-all rules.",
-            ),
-            (
-                f"Implementing {topic_label} is solely the responsibility of a single specialist department.",
-                f"Clarification: Sustainable execution requires cross-functional coordination, leadership sponsorship, and clear governance across operational, technical, and administrative teams.",
-            ),
-            (
-                f"Short-term cost reduction is the only metric used to evaluate success in {topic_label}.",
-                f"Clarification: Evaluation encompasses both tangible efficiency gains and long-term strategic benefits including quality improvement, risk mitigation, and stakeholder satisfaction.",
-            ),
-            (
-                f"Once established, systems and processes in {topic_label} require minimal ongoing review or maintenance.",
-                f"Clarification: Continuous monitoring, periodic audits, and iterative updates are essential to keep practices aligned with evolving standards and organizational needs.",
-            ),
-        ]
-        for idx in range(n_items):
-            m_stmt, c_base = base_misc[idx % len(base_misc)]
-            if clean_lines:
-                snippet = clean_lines[-(idx % len(clean_lines) + 1)]
-                if len(snippet) > 340 and "." in snippet[150:]:
-                    snippet = snippet[: snippet.rfind(".") + 1]
-                c_base = f"{c_base} {snippet}"
-            pairs.append((m_stmt, c_base))
+    if "ppt" in hint or "slide" in hint or low_name.endswith(".pptx"):
+        tag = "PPT"
+    elif "misconception" in hint or re.search(r"\bmis\b", hint) or "_mis" in hint:
+        tag = "Misconceptions"
+    elif "faq" in hint:
+        tag = "FAQ"
     else:
-        item_lbl = sig.get("item_label", "Question")
-        q_templates = [
-            f"What are the core objectives and strategic importance of {topic_label}?" if item_lbl.lower() == "question" else f"{item_lbl} 1: Core Foundations of {topic_label}",
-            f"How do key frameworks and operational components function within {topic_label}?" if item_lbl.lower() == "question" else f"{item_lbl} 2: Analytical Framework & Structure",
-            f"What are the primary classifications or methodological approaches in {topic_label}?" if item_lbl.lower() == "question" else f"{item_lbl} 3: Methodological Classification",
-            f"How is {topic_label} applied in real-world organizational and industry environments?" if item_lbl.lower() == "question" else f"{item_lbl} 4: Industry & Enterprise Application",
-            f"What challenges, risks, and best practices govern effective implementation of {topic_label}?" if item_lbl.lower() == "question" else f"{item_lbl} 5: Governance, Risks & Best Practices",
+        tag = "SLM"
+
+    if low_name.endswith(".pptx"):
+        return {"kind": "PPTX", "tag": tag}
+
+    import docx
+    doc = docx.Document(io.BytesIO(template_bytes))
+    has_pair_table = False
+    for tbl in doc.tables:
+        if len(tbl.rows) >= 2 and len(tbl.columns) >= 2:
+            has_pair_table = True
+            break
+    if has_pair_table and tag in ("FAQ", "Misconceptions"):
+        return {"kind": "DOCX_PAIR_TABLE", "tag": tag}
+    return {"kind": "DOCX_NARRATIVE", "tag": tag}
+
+
+def _extract_module_subtopics(manuscript_text: str, module_lbl: str, topic_title: str) -> List[str]:
+    """Extract subtopics belonging specifically to the target module/unit from a syllabus or manuscript."""
+    lines = [ln.strip(" •\t-–—*,;") for ln in (manuscript_text or "").splitlines() if ln.strip()]
+    mod_num_m = re.search(r"(\d+)", module_lbl or topic_title or "")
+    target_mod = mod_num_m.group(1) if mod_num_m else ""
+    in_target = False if target_mod else True
+    collected: List[str] = []
+    for ln in lines:
+        if ln.lower().startswith("subject:"):
+            continue
+        m_hdr = re.match(r"^(?:module|unit|chapter)\s*(\d+)\s*[:\-–]?", ln, flags=re.IGNORECASE)
+        if m_hdr:
+            if target_mod:
+                if m_hdr.group(1) == target_mod:
+                    in_target = True
+                    rest = re.sub(r"^(?:module|unit|chapter)\s*\d+\s*[:\-–]?\s*", "", ln, flags=re.IGNORECASE).strip()
+                    if rest and rest.lower() not in (topic_title or "").lower():
+                        collected.append(rest)
+                    continue
+                elif in_target:
+                    break
+            else:
+                in_target = True
+                continue
+        if in_target and 3 <= len(ln) <= 120:
+            collected.append(ln)
+    if not collected:
+        collected = [
+            f"Foundational Concepts of {topic_title}",
+            f"Core Frameworks and Operational Models in {topic_title}",
+            f"Strategic Integration and Synchronization in {topic_title}",
+            f"Performance Measurement and Risk Management in {topic_title}",
+            f"Industry Applications and Best Practices in {topic_title}",
         ]
-        for idx in range(n_items):
-            para_chunk = clean_lines[idx % len(clean_lines)] if clean_lines else (
-                f"{topic_label} provides structured principles, analytical models, and operational practices essential for effective decision-making in {subject or 'management'}."
-            )
-            if len(para_chunk) > 480 and "." in para_chunk[220:]:
-                para_chunk = para_chunk[: para_chunk.rfind(".") + 1]
-            pairs.append((q_templates[idx % len(q_templates)], para_chunk))
-
-    slide_topics = headings[:12] if len(headings) >= 6 else [
-        f"Definition and Importance of {topic_label}",
-        f"Core Characteristics of {topic_label}",
-        f"Conceptual Evolution & Background",
-        f"Key Frameworks and Components",
-        f"Classification and Structural Dimensions",
-        f"Operational Processes and Implementation",
-        f"Applications in Business and Management",
-        f"Applications in Industry and Service Sectors",
-        f"Strategic Advantages and Value Creation",
-        f"Limitations, Risks, and Mitigation Strategies",
-    ]
-    slides: List[Dict[str, Any]] = []
-    for s_idx, s_head in enumerate(slide_topics[:12]):
-        body_src = clean_lines[s_idx % len(clean_lines)] if clean_lines else f"Key principles of {s_head}."
-        sentences = [s.strip() + "." for s in body_src.split(".") if len(s.strip()) >= 15][:4]
-        if not sentences:
-            sentences = [f"Core concepts and structured analysis of {s_head}."]
-        slides.append({"title": s_head[:80], "bullets": sentences})
-
-    return {
-        "module_label": module_lbl,
-        "pairs": pairs,
-        "slides": slides,
-        "summary_bullets": [s["title"] for s in slides[:5]],
-    }
+    return collected[:8]
 
 
 def generate_deliverable_content(
-    updated_text: str,
-    title: str,
-    subject: str,
+    manuscript_text: str,
+    topic_title: str,
+    subject_name: str,
     module_lbl: str,
     sig: Dict[str, Any],
     ai_provider: str = "Deterministic Offline Scaffolding",
     api_keys: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    fallback = _build_deliverable_content_offline(updated_text, title, subject, module_lbl, sig)
-    if not ai_provider or ai_provider.startswith("Deterministic"):
-        return fallback
+    """Generate structured, subtopic-specific content for SLM, FAQ, Misconceptions, or PPT deliverables."""
+    from layer5_content_enhancer import call_layer5_llm
 
-    try:
-        from layer5_content_enhancer import call_layer5_llm
+    tag = sig.get("tag", "SLM")
+    subtopics = _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
+    sub_list_str = "; ".join(subtopics)
+    snippet = re.sub(r"\s+", " ", (manuscript_text or "")).strip()[:6500]
+    fallback_slides = [
+        {"title": f"{module_lbl}: {topic_title}", "bullets": [f"Subject: {subject_name}", f"Core Focus: {subtopics[0]}", "Academic & Practical Learning Outcomes"]},
+    ] + [
+        {
+            "title": st_name,
+            "bullets": [
+                f"Conceptual scope and operational definition of {st_name} within {subject_name}.",
+                f"Key analytical drivers, workflows, and decision criteria governing {st_name}.",
+                f"Enterprise application and measurable performance impact in {topic_title}.",
+            ],
+        }
+        for st_name in subtopics[:5]
+    ] + [
+        {
+            "title": f"Key Takeaways — {module_lbl}",
+            "bullets": [
+                f"Mastered {len(subtopics)} core pillars: {', '.join(subtopics[:4])}.",
+                f"Connected theoretical models in {topic_title} to real-world operational execution.",
+                "Prepared for analytical case evaluation and university assessment.",
+            ],
+        }
+    ]
 
-        n_items = sig.get("pair_count", 5)
-        item_lbl = sig.get("item_label", "Question")
-        body_lbl = sig.get("body_label", "Answer")
-        prefix_req = f" Each '{body_lbl}' MUST begin with '{sig['body_prefix_text']}'." if sig.get("body_prefix_text") else ""
+    if tag == "SLM":
+        fallback = {
+            "pairs": [
+                (
+                    f"{i}. {st_name}",
+                    f"Overview & Conceptual Framework: {st_name} is a foundational pillar of {topic_title} in {subject_name}. "
+                    f"In modern organizational practice, {st_name.lower()} aligns strategic planning with day-to-day operational execution, "
+                    f"ensuring resource efficiency, end-to-end visibility, and customer value delivery.\n"
+                    f"Key Operational Mechanisms: (1) Establishing standardized process definitions and governance metrics for {st_name.lower()}; "
+                    f"(2) Integrating cross-functional data flows to eliminate bottlenecks; and (3) Evaluating trade-offs between cost, speed, and service reliability.\n"
+                    f"Practical Illustration: Leading enterprises apply {st_name.lower()} principles to synchronize upstream supplier capabilities with downstream demand signals, "
+                    f"reducing cycle variability and improving working capital performance.",
+                )
+                for i, st_name in enumerate(subtopics, start=1)
+            ],
+            "slides": fallback_slides,
+            "summary_bullets": fallback_slides[-1]["bullets"],
+        }
+    elif tag == "Misconceptions":
+        fallback = {
+            "pairs": [
+                (
+                    f"Students often assume that '{st_name}' operates in isolation from broader {subject_name} strategy and has minimal impact on cross-functional performance.",
+                    f"Clarification: Within {topic_title}, {st_name} directly shapes end-to-end coordination, cost efficiency, and customer value. "
+                    f"Effective management requires integrating {st_name.lower()} with upstream and downstream processes rather than treating it as a standalone clerical task.",
+                )
+                for st_name in subtopics[:5]
+            ],
+            "slides": fallback_slides,
+            "summary_bullets": fallback_slides[-1]["bullets"],
+        }
+    else:
+        fallback = {
+            "pairs": [
+                (
+                    f"What is the role of {st_name} in {topic_title}, and how does it create value in {subject_name}?",
+                    f"{st_name} is a core component of {topic_title} that enables organizations to align operational capabilities with strategic customer objectives. "
+                    f"By structuring workflows around {st_name.lower()}, managers improve responsiveness, reduce operational friction, and achieve measurable performance gains across the value chain.",
+                )
+                for st_name in subtopics[:5]
+            ],
+            "slides": fallback_slides,
+            "summary_bullets": fallback_slides[-1]["bullets"],
+        }
 
-        prompt = (
-            f"You are an academic instructional designer for {subject} ({module_lbl}: {title}).\n"
-            f"Target Deliverable Type: {sig.get('tag')} ({sig.get('kind')}).\n"
-            "Based strictly on the updated manuscript below, return a valid JSON object with:\n"
-            f'1. "pairs": list of {n_items} objects {{"prompt": "{item_lbl} text...", "response": "{body_lbl} text..."}} '
-            f"(4-5 crisp academic sentences per response.{prefix_req})\n"
-            '2. "slides": list of 10-12 objects {"title": "...", "bullets": ["...", "...", "..."]}.\n'
-            '3. "summary_bullets": list of 4-5 concise takeaway bullets.\n\n'
-            f"MANUSCRIPT EXCERPT:\n{(updated_text or '')[:14000]}"
-        )
-        raw = call_layer5_llm(prompt, ai_provider, api_keys or {}, fallback)
-        if isinstance(raw, str):
-            raw = json.loads(raw)
-        if isinstance(raw, dict):
-            if isinstance(raw.get("pairs"), list) and raw["pairs"]:
-                parsed_pairs = []
-                for x in raw["pairs"][:n_items]:
-                    pr_t = _clean_xml_str(x.get("prompt") or x.get("question") or x.get("misconception") or "")
-                    rs_t = _clean_xml_str(x.get("response") or x.get("answer") or x.get("explanation") or "")
-                    if sig.get("body_prefix_text") and rs_t and not rs_t.startswith(sig["body_prefix_text"].strip()):
-                        rs_t = f"{sig['body_prefix_text']}{rs_t}"
-                    if pr_t and rs_t:
-                        parsed_pairs.append((pr_t, rs_t))
-                if parsed_pairs:
-                    fallback["pairs"] = parsed_pairs
-            if isinstance(raw.get("slides"), list) and len(raw["slides"]) >= 4:
-                fallback["slides"] = [
-                    {
-                        "title": _clean_xml_str(s.get("title", "")),
-                        "bullets": [_clean_xml_str(b) for b in (s.get("bullets") or []) if _clean_xml_str(b)][:5],
-                    }
-                    for s in raw["slides"][:13]
-                ]
-            if isinstance(raw.get("summary_bullets"), list) and raw["summary_bullets"]:
-                fallback["summary_bullets"] = [_clean_xml_str(b) for b in raw["summary_bullets"][:6]]
-    except Exception:
-        pass
+    if ai_provider and not ai_provider.startswith("Deterministic") and api_keys:
+        if tag == "SLM":
+            prompt = (
+                f"You are an Academic SLM Author writing a comprehensive university Self-Learning Material chapter for {subject_name} — {module_lbl}: {topic_title}.\n"
+                f"Cover ALL of these module subtopics in depth: {sub_list_str}.\n"
+                "For each subtopic, write a rich, well-structured academic section (150-220 words each) containing: (a) Clear theoretical explanation, "
+                "(b) Analytical framework/mechanisms, and (c) A concrete real-world industry example. Do NOT simply repeat the syllabus bullet list.\n"
+                f"Reference Context:\n{snippet}\n"
+                'Return strictly JSON: {"pairs": [["1. Subtopic Heading", "Full academic prose..."]]}'
+            )
+        elif tag == "PPT":
+            prompt = (
+                f"You are an Instructional Designer building a 7-slide university lecture deck for {subject_name} ({module_lbl}: {topic_title}).\n"
+                f"Cover these specific module subtopics: {sub_list_str}.\n"
+                "Each slide must have a crisp title and 3-4 concise, high-impact academic bullet points (max 18 words per bullet). Do NOT paste raw syllabus text.\n"
+                f"Reference Context:\n{snippet}\n"
+                'Return strictly JSON: {"slides": [{"title": "...", "bullets": ["...", "..."]}], "summary_bullets": ["...", "..."]}'
+            )
+        elif tag == "Misconceptions":
+            prompt = (
+                f"You are a University Subject Matter Expert creating 5 Concept Misconceptions & Academic Clarifications for {subject_name} ({module_lbl}: {topic_title}).\n"
+                f"Base them specifically on these module subtopics: {sub_list_str}.\n"
+                "Each pair must state a realistic student misconception and a clear, authoritative academic clarification (60-90 words) with an example.\n"
+                f"Reference Context:\n{snippet}\n"
+                'Return strictly JSON: {"pairs": [["Misconception statement...", "Clarification: ..."]]}'
+            )
+        else:
+            prompt = (
+                f"You are a University Subject Matter Expert creating 5 Student FAQs for {subject_name} ({module_lbl}: {topic_title}).\n"
+                f"Base the 5 questions and answers specifically on these module subtopics: {sub_list_str}.\n"
+                "Each answer must be 60-90 words of clear, self-contained academic explanation (never repeat the raw syllabus list).\n"
+                f"Reference Context:\n{snippet}\n"
+                'Return strictly JSON: {"pairs": [["Question...", "Detailed academic answer..."]]}'
+            )
+        res = call_layer5_llm(prompt, ai_provider, api_keys, fallback)
+        if isinstance(res, dict):
+            raw_pairs = res.get("pairs")
+            if isinstance(raw_pairs, list) and len(raw_pairs) >= 2:
+                clean_pairs = []
+                for item in raw_pairs:
+                    if isinstance(item, (list, tuple)) and len(item) >= 2:
+                        clean_pairs.append((str(item[0]).strip(), str(item[1]).strip()))
+                    elif isinstance(item, dict):
+                        q = item.get("question") or item.get("misconception") or item.get("heading") or item.get("q") or ""
+                        a = item.get("answer") or item.get("clarification") or item.get("explanation") or item.get("content") or item.get("a") or ""
+                        if q and a:
+                            clean_pairs.append((str(q).strip(), str(a).strip()))
+                if clean_pairs:
+                    fallback["pairs"] = clean_pairs
+            raw_slides = res.get("slides")
+            if isinstance(raw_slides, list) and len(raw_slides) >= 2:
+                fallback["slides"] = raw_slides
+            raw_sum = res.get("summary_bullets")
+            if isinstance(raw_sum, list) and raw_sum:
+                fallback["summary_bullets"] = [str(x).strip() for x in raw_sum if str(x).strip()]
     return fallback
 
 
@@ -535,13 +517,13 @@ def load_university_templates_from_drive_folder(
                     if sf.get("mimeType") in allowed_mimes or sf.get("name", "").lower().endswith((".docx", ".pptx")):
                         _sf_n = sf.get("name", "")
                         _sf_u = _sf_n.upper()
-                        _sf_dt = "PPT" if ("PPT" in _sf_u or _sf_n.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _sf_u else ("MISCONCEPTION" if "MIS" in _sf_u else "DOCX"))
+                        _sf_dt = "PPT" if ("PPT" in _sf_u or _sf_n.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _sf_u else ("MISCONCEPTION" if ("MISCONCEPTION" in _sf_u or "_MIS" in _sf_u or re.search(r"\bMIS\b", _sf_u)) else "SLM"))
                         registry.setdefault(fname.strip().lower(), []).append(
                             {"template_url": f"https://drive.google.com/open?id={sf['id']}", "target_col": "", "template_name": _sf_n, "deliverable_type": _sf_dt}
                         )
             elif mime in allowed_mimes or fname.lower().endswith((".docx", ".pptx")):
                 _rf_u = fname.upper()
-                _rf_dt = "PPT" if ("PPT" in _rf_u or fname.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _rf_u else ("MISCONCEPTION" if "MIS" in _rf_u else "DOCX"))
+                _rf_dt = "PPT" if ("PPT" in _rf_u or fname.lower().endswith(".pptx")) else ("FAQ" if "FAQ" in _rf_u else ("MISCONCEPTION" if ("MISCONCEPTION" in _rf_u or "_MIS" in _rf_u or re.search(r"\bMIS\b", _rf_u)) else "SLM"))
                 registry.setdefault("*", []).append(
                     {"template_url": f"https://drive.google.com/open?id={fid}", "target_col": "", "template_name": fname, "deliverable_type": _rf_dt}
                 )
@@ -626,8 +608,6 @@ def run_university_deliverables_for_row(
         return outputs
 
     _req_t = (target_deliverable_type or "ALL").strip().upper()
-    if _req_t == "SLM":
-        return outputs
     if _req_t != "ALL":
         _filtered_tpls = []
         for _t_item in matched_templates:
@@ -636,7 +616,9 @@ def run_university_deliverables_for_row(
                 _filtered_tpls.append(_t_item)
             elif _req_t == "FAQ" and "FAQ" in _t_hint:
                 _filtered_tpls.append(_t_item)
-            elif _req_t == "MISCONCEPTION" and ("MIS" in _t_hint or "MISCONCEPTION" in _t_hint):
+            elif _req_t == "MISCONCEPTION" and ("MISCONCEPTION" in _t_hint or "_MIS" in _t_hint or re.search(r"\bMIS\b", _t_hint)):
+                _filtered_tpls.append(_t_item)
+            elif _req_t == "SLM" and ("SLM" in _t_hint or "STUDY MATERIAL" in _t_hint):
                 _filtered_tpls.append(_t_item)
         matched_templates = _filtered_tpls
         if not matched_templates:
