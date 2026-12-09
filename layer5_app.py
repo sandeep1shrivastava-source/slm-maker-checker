@@ -467,6 +467,15 @@ with tab_batch:
                             st.warning("Paste a Destination Google Drive Root Folder URL in the left sidebar so updated manuscripts can be saved and linked in the next columns of the sheet.")
 
                         st.checkbox("Source from Clean Original Manuscripts (recommended to bypass any prior corrupted _v1_ files)", value=True, key="l5_force_orig")
+                        batch_exec_mode = st.radio(
+                            "Batch Execution Mode",
+                            options=[
+                                "Full Pipeline: Remediate Manuscript + Generate University Templates",
+                                "Templates Only: Generate University Deliverables from Existing Updated Manuscript",
+                            ],
+                            horizontal=True,
+                            key="l5_batch_exec_mode",
+                        )
                         if st.button(f"Run Batch Layer-5 Remediation on {len(selected_rows)} Selected Row(s)", type="primary", use_container_width=True, disabled=not (selected_rows and target_folder_id)):
                             lower_hdrs = [h.lower() for h in raw_headers]
                             write_l5_hdrs = False
@@ -644,6 +653,56 @@ with tab_batch:
                                             ch_txt = extract_manuscript_text(m_bytes, m_fname)
                                             topic = resolve_clean_unit_title(topic, ch_txt, m_fname)
                                             fb = build_deterministic_remediation_payload(topic, subj, ch_txt, r1_parsed)
+                                            _is_templates_only = batch_exec_mode.startswith("Templates Only")
+                                            if _is_templates_only:
+                                                if not _univ_tpl_registry:
+                                                    raise ValueError("Paste a University Format Repository Folder URL in the left sidebar to run Templates-Only mode.")
+                                                _existing_l5_url = ""
+                                                if l5_link_idx is not None:
+                                                    _st_safe_r = selected_tab.replace("'", "''")
+                                                    from layer5_cloud import col_idx_to_a1 as _c2a1_r
+                                                    _prev_l5 = sheets_svc.spreadsheets().values().get(
+                                                        spreadsheetId=tracker_id,
+                                                        range=f"'{_st_safe_r}'!{_c2a1_r(l5_link_idx)}{s_row}",
+                                                    ).execute().get("values", [])
+                                                    if _prev_l5 and _prev_l5[0]:
+                                                        _existing_l5_url = str(_prev_l5[0][0]).strip()
+                                                _src_upd_id = extract_drive_id(_existing_l5_url) or extract_drive_id(item.get("Manuscript Link", ""))
+                                                if not _src_upd_id:
+                                                    raise ValueError("No existing Updated Manuscript link found in Layer-5 Remediated Link or Manuscript Link.")
+                                                _upd_bytes_existing, _upd_fname_existing, _ = download_drive_file_bytes(drive_svc, _src_upd_id)
+                                                _extra_links = run_university_deliverables_for_row(
+                                                    drive_svc=drive_svc,
+                                                    sheets_svc=sheets_svc,
+                                                    spreadsheet_id=tracker_id,
+                                                    tab_name=selected_tab,
+                                                    header_row_1idx=hdr_row_1idx,
+                                                    data_row_1idx=s_row,
+                                                    headers_list=headers_list,
+                                                    university_name=item.get("University", item.get("univ", univ_name)),
+                                                    program_name=item.get("Program", item.get("prog", "")),
+                                                    subject_name=subj,
+                                                    topic_title=topic,
+                                                    orig_filename=_upd_fname_existing,
+                                                    updated_manuscript_bytes=_upd_bytes_existing,
+                                                    target_folder_id=target_folder_id,
+                                                    hierarchy=hierarchy,
+                                                    cycle_num=cyc_n,
+                                                    ts_str=ts,
+                                                    ai_provider=ai_provider,
+                                                    api_keys=api_keys,
+                                                    template_registry=_univ_tpl_registry,
+                                                )
+                                                _gen_summary = ", ".join(f"{k}" for k in _extra_links.keys()) or "No matching templates"
+                                                batch_logs.append({
+                                                    "Sheet Row": s_row,
+                                                    "Subject": subj,
+                                                    "Topic / Unit": topic,
+                                                    "Status": f"Templates Generated ({_gen_summary})",
+                                                    "Updated Manuscript Link": _existing_l5_url or item.get("Manuscript Link", ""),
+                                                })
+                                                continue
+
                                             if ai_provider.startswith("Deterministic"):
                                                 pl = fb
                                             else:
