@@ -352,6 +352,17 @@ def parse_layer4_docx_report(report_source) -> dict:
     }
 
 def extract_manuscript_text(raw_bytes: bytes, filename: str) -> str:
+    if (filename or "").lower().endswith(".pptx") or (raw_bytes[:4] == b"PK\x03\x04" and b"ppt/slides/" in raw_bytes[:4096]):
+        from pptx import Presentation as _PptxPres
+        _prs = _PptxPres(io.BytesIO(raw_bytes))
+        _chunks = []
+        for _sl in _prs.slides:
+            for _sh in _sl.shapes:
+                if getattr(_sh, "has_text_frame", False):
+                    _t = (_sh.text_frame.text or "").strip()
+                    if _t:
+                        _chunks.append(_t)
+        return "\n\n".join(_chunks)
     fn = filename.strip().lower()
     if fn.endswith(".docx"):
         d = Document(io.BytesIO(raw_bytes))
