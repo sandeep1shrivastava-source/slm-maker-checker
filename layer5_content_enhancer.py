@@ -647,8 +647,26 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
         raise TypeError(f"build_updated_manuscript_bytes() expected 3 or 5 arguments, got {1 + len(args)}")
     payload = payload or {}
 
-    doc = docx.Document(io.BytesIO(orig_bytes))
+    import zipfile
     clean_hdr_title = payload.get("clean_title") or title
+    is_valid_docx = False
+    try:
+        if orig_bytes and orig_bytes[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(orig_bytes)):
+            with zipfile.ZipFile(io.BytesIO(orig_bytes), "r") as zchk:
+                is_valid_docx = "word/document.xml" in zchk.namelist()
+    except Exception:
+        is_valid_docx = False
+
+    if is_valid_docx:
+        doc = docx.Document(io.BytesIO(orig_bytes))
+    else:
+        doc = docx.Document()
+        h0 = doc.add_heading(clean_hdr_title, level=1)
+        extracted_txt = extract_manuscript_text(orig_bytes, _orig_fname if return_tuple else f"{title}.pdf")
+        for blk in (extracted_txt or "").split("\n"):
+            line_clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", blk).strip()
+            if line_clean:
+                doc.add_paragraph(line_clean)
 
     # Detect dominant body font name & size from original manuscript so new blocks match seamlessly
     base_font_name = "Calibri"
@@ -724,7 +742,21 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
         _style_para(cap_p, space_before=10, space_after=4, keep_next=True)
 
         t_obj = doc.add_table(rows=1 + len(tbl_rows), cols=3)
-        t_obj.style = "Table Grid"
+        try:
+            t_obj.style = "Table Grid"
+        except KeyError:
+            tbl_pr = t_obj._tbl.tblPr
+            borders = parse_xml(
+                f'<w:tblBorders {nsdecls("w")}>'
+                '<w:top w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '<w:left w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '<w:right w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+                '</w:tblBorders>'
+            )
+            tbl_pr.append(borders)
         t_obj.autofit = False
         col_widths = [Inches(0.85), Inches(2.15), Inches(3.50)]
         headers = ["Section", "Core Topic / Framework", "Analytical Focus & Application"]
