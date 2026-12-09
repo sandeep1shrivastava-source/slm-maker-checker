@@ -612,7 +612,7 @@ def run_university_deliverables_for_row(
         if not tpl_id:
             continue
 
-        tpl_bytes, tpl_fname, _ = download_drive_file_bytes(drive_svc, tpl_id)
+        tpl_bytes, tpl_fname = download_drive_file_bytes(drive_svc, tpl_id)
         sig = inspect_template_signature(tpl_bytes, tpl_fname, target_col_name)
         gen_data = generate_deliverable_content(
             upd_text, topic_title, subject_name, mod_lbl, sig, ai_provider=ai_provider, api_keys=api_keys

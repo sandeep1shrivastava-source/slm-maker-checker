@@ -670,7 +670,7 @@ with tab_batch:
                                                 _src_upd_id = extract_drive_id(_existing_l5_url) or extract_drive_id(item.get("Manuscript Link", ""))
                                                 if not _src_upd_id:
                                                     raise ValueError("No existing Updated Manuscript link found in Layer-5 Remediated Link or Manuscript Link.")
-                                                _upd_bytes_existing, _upd_fname_existing, _ = download_drive_file_bytes(drive_svc, _src_upd_id)
+                                                _upd_bytes_existing, _upd_fname_existing = download_drive_file_bytes(drive_svc, _src_upd_id)
                                                 _extra_links = run_university_deliverables_for_row(
                                                     drive_svc=drive_svc,
                                                     sheets_svc=sheets_svc,
