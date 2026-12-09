@@ -365,12 +365,6 @@ with tab_batch:
 
                     _l5_chips = _extract_l5_smart_chip_links(sheets_svc, tracker_id, selected_tab)
                     st.caption(f"Smart Chips / Hyperlinks resolved in `{selected_tab}`: **{len(_l5_chips)}** | Active Manuscript Column: `{col_ms}`")
-                    bypass_l4_gate = st.checkbox(
-                        "Allow Direct Remediation Without Layer-4 Report Link (Unlock rows that have a valid Manuscript Link)",
-                        value=False,
-                        key="l5_bypass_l4_gate",
-                    )
-
                     def _cell(row_vals, col_name, sheet_row_1idx: int = 0):
                         if not col_name or col_name == "(None)":
                             return ""
@@ -398,14 +392,8 @@ with tab_batch:
                         cycle_num = hist_txt.count("[Layer-5 v") + 1
                         if not ms_u and not rp_u:
                             continue
-                        has_ms = bool(extract_drive_id(ms_u))
-                        has_rp = bool(extract_drive_id(rp_u))
-                        ready = has_ms and (has_rp or bypass_l4_gate)
-                        gate_lbl = (
-                            "READY (Manuscript + L4 Report)"
-                            if (has_ms and has_rp)
-                            else ("READY (Direct Manuscript Mode)" if ready else "LOCKED (Missing L4 Report or Link)")
-                        )
+                        ready = bool(extract_drive_id(ms_u) and extract_drive_id(rp_u))
+                        gate_lbl = "READY (Manuscript + L4 Report)" if ready else "LOCKED (Missing L4 Report or Link)"
                         preview_records.append({
                             "Select": ready,
                             "Sheet Row": sheet_r,
