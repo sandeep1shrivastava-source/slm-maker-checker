@@ -14,6 +14,11 @@ from layer5_content_enhancer import (
     resolve_clean_unit_title,
     build_deterministic_remediation_payload,
 )
+from layer5_university_deliverables import (
+    load_university_template_registry,
+    load_university_templates_from_drive_folder,
+    run_university_deliverables_for_row,
+)
 from layer5_cloud import (
     get_layer5_gcp_services,
     extract_drive_id,
@@ -239,6 +244,12 @@ with st.sidebar:
         "Destination Google Drive Root Folder URL (For Batch & Cloud Sync)",
         placeholder="https://drive.google.com/drive/folders/...",
         key="l5_target_drive",
+    )
+    univ_repo_folder_url = st.text_input(
+        "University Format Repository Folder URL (Optional — Auto-generates FAQ, Misconception & PPT deliverables)",
+        value="",
+        placeholder="https://drive.google.com/drive/folders/...",
+        key="l5_univ_repo_folder_url",
     )
     target_folder_id = extract_drive_id(target_drive_url)
 
@@ -493,6 +504,12 @@ with tab_batch:
                             batch_logs = []
                             zip_buf = io.BytesIO()
                             with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                                _repo_fid = extract_drive_id(univ_repo_folder_url)
+                                _univ_tpl_registry = (
+                                    load_university_templates_from_drive_folder(drive_svc, _repo_fid)
+                                    if _repo_fid
+                                    else load_university_template_registry(sheets_svc, tracker_id)
+                                )
                                 for step_i, item in enumerate(selected_rows, start=1):
                                     s_row = item["Sheet Row"]
                                     subj = item["Subject"]
