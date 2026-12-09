@@ -257,7 +257,8 @@ def populate_docx_box_template(
         tbl = doc.add_table(rows=1 + len(pairs) * 2, cols=2)
         tbl.rows[0].cells[0].merge(tbl.rows[0].cells[1])
         tbl.rows[0].cells[0].text = _clean_xml_str(module_lbl)
-        for idx, (q_txt, a_txt) in enumerate(pairs):
+        for idx, _pr in enumerate(pairs):
+            q_txt, a_txt = _pr[0], _pr[1]
             tbl.rows[1 + idx * 2].cells[0].text = f"Item {idx + 1}"
             tbl.rows[1 + idx * 2].cells[1].text = _clean_xml_str(q_txt)
             tbl.rows[2 + idx * 2].cells[0].text = "Explanation"
@@ -273,7 +274,8 @@ def populate_docx_box_template(
             else:
                 c0.text = _clean_xml_str(module_lbl)
 
-        for idx, (q_txt, a_txt) in enumerate(pairs):
+        for idx, _pr in enumerate(pairs):
+            q_txt, a_txt = _pr[0], _pr[1]
             q_row_idx = 1 + idx * 2
             a_row_idx = 2 + idx * 2
             if a_row_idx >= len(tbl.rows):
@@ -322,7 +324,8 @@ def populate_docx_narrative_template(
 
     if not replaced_any:
         doc.add_heading(f"{_clean_xml_str(module_lbl)}: {_clean_xml_str(title)}", level=1)
-        for p_head, p_body in pairs:
+        for _pr in pairs:
+            p_head, p_body = _pr[0], _pr[1]
             doc.add_heading(_clean_xml_str(p_head), level=2)
             doc.add_paragraph(_clean_xml_str(p_body))
 

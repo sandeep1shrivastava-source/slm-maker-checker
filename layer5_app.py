@@ -667,7 +667,7 @@ with tab_batch:
                                                     ).execute().get("values", [])
                                                     if _prev_l5 and _prev_l5[0]:
                                                         _existing_l5_url = str(_prev_l5[0][0]).strip()
-                                                _src_upd_id = extract_drive_id(_existing_l5_url) or extract_drive_id(item.get("Manuscript Link", ""))
+                                                _src_upd_id = extract_drive_id(_existing_l5_url) or extract_drive_id(item.get("_ms_url", item.get("Manuscript Link", "")))
                                                 if not _src_upd_id:
                                                     raise ValueError("No existing Updated Manuscript link found in Layer-5 Remediated Link or Manuscript Link.")
                                                 _upd_bytes_existing, _upd_fname_existing = download_drive_file_bytes(drive_svc, _src_upd_id)
@@ -679,8 +679,8 @@ with tab_batch:
                                                     header_row_1idx=hdr_row_1idx,
                                                     data_row_1idx=s_row,
                                                     headers_list=None,
-                                                    university_name=item.get("University", item.get("University Name", item.get("Institution", item.get("univ", "")))),
-                                                    program_name=item.get("Program", item.get("prog", "")),
+                                                    university_name=item.get("_univ", item.get("University", "")),
+                                                    program_name=item.get("_prog", item.get("Program", "")),
                                                     subject_name=subj,
                                                     topic_title=topic,
                                                     orig_filename=_upd_fname_existing,
@@ -699,7 +699,7 @@ with tab_batch:
                                                     "Subject": subj,
                                                     "Topic / Unit": topic,
                                                     "Status": f"Templates Generated ({_gen_summary})",
-                                                    "Updated Manuscript Link": _existing_l5_url or item.get("Manuscript Link", ""),
+                                                    "Updated Manuscript Link": _existing_l5_url or item.get("_ms_url", ""),
                                                 })
                                                 continue
 
@@ -747,6 +747,29 @@ with tab_batch:
                                             history_entry=hist_line,
                                             write_history_header=(write_hist_hdr and step_i == 1),
                                         )
+                                        if _univ_tpl_registry and ext_out == ".docx":
+                                            _extra_links = run_university_deliverables_for_row(
+                                                drive_svc=drive_svc,
+                                                sheets_svc=sheets_svc,
+                                                spreadsheet_id=tracker_id,
+                                                tab_name=selected_tab,
+                                                header_row_1idx=hdr_row_1idx,
+                                                data_row_1idx=s_row,
+                                                headers_list=None,
+                                                university_name=item.get("_univ", item.get("University", "")),
+                                                program_name=item.get("_prog", item.get("Program", "")),
+                                                subject_name=subj,
+                                                topic_title=topic,
+                                                orig_filename=m_fname,
+                                                updated_manuscript_bytes=final_bytes,
+                                                target_folder_id=target_folder_id,
+                                                hierarchy=hierarchy,
+                                                cycle_num=cyc_n,
+                                                ts_str=ts,
+                                                ai_provider=ai_provider,
+                                                api_keys=api_keys,
+                                                template_registry=_univ_tpl_registry,
+                                            )
                                         batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": drv_link})
                                     except Exception as row_err:
                                         import traceback
