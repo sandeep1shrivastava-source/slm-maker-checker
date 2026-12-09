@@ -549,7 +549,7 @@ def run_university_deliverables_for_row(
     tab_name: str,
     header_row_1idx: int,
     data_row_1idx: int,
-    headers_list: List[str],
+    headers_list: Optional[List[str]],
     university_name: str,
     program_name: str,
     subject_name: str,
@@ -599,6 +599,19 @@ def run_university_deliverables_for_row(
     safe_subj = sanitize_drive_name(subject_name, "Subject")
     safe_top = sanitize_drive_name(os.path.splitext(topic_title.strip())[0], "Module")
     safe_tab = tab_name.replace("'", "''")
+    if headers_list is None:
+        headers_list = []
+        if sheets_svc and spreadsheet_id:
+            try:
+                _h_res = sheets_svc.spreadsheets().values().get(
+                    spreadsheetId=spreadsheet_id,
+                    range=f"'{safe_tab}'!A{header_row_1idx}:ZZ{header_row_1idx}",
+                ).execute()
+                _h_vals = _h_res.get("values", [])
+                if _h_vals and _h_vals[0]:
+                    headers_list = [str(x).strip() for x in _h_vals[0]]
+            except Exception:
+                headers_list = []
 
     canonical_col_map = {
         "FAQ": "FAQ Deliverable Link",
