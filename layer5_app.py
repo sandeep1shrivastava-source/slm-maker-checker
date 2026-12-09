@@ -641,7 +641,11 @@ with tab_batch:
                                                     pl.setdefault("summary_table_rows", fb.get("summary_table_rows", []))
                                                     pl.setdefault("inline_citations", fb.get("inline_citations", []))
                                                     pl["clean_title"] = topic
-                                            final_bytes, ext_out, mime_t = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
+                                            _bld_res = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
+                                            if isinstance(_bld_res, (bytes, bytearray)):
+                                                final_bytes, ext_out, mime_t = bytes(_bld_res), ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                            else:
+                                                final_bytes, ext_out, mime_t = _bld_res[0], _bld_res[1], _bld_res[2]
                                             out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}{ext_out}"
                                             st_lbl = f"Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
 
@@ -784,7 +788,11 @@ with tab_slm:
             if st.button("Compile Full Updated Manuscript", use_container_width=True):
                 final_payload = dict(staged)
                 final_payload["prose_rewrites"] = approved_rewrites
-                upd_bytes, ext_o, mime_o = build_updated_manuscript_bytes(man_bytes, man_name, slm_title, slm_subj, final_payload)
+                _bld_res2 = build_updated_manuscript_bytes(man_bytes, man_name, slm_title, slm_subj, final_payload)
+                if isinstance(_bld_res2, (bytes, bytearray)):
+                    upd_bytes, ext_o, mime_o = bytes(_bld_res2), ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                else:
+                    upd_bytes, ext_o, mime_o = _bld_res2[0], _bld_res2[1], _bld_res2[2]
                 safe_n = sanitize_drive_name(slm_title, "Unit")
                 fn_out = f"Updated_{safe_n}{ext_o}"
                 st.download_button(f"Download {fn_out}", data=upd_bytes, file_name=fn_out, mime=mime_o, type="primary", use_container_width=True)

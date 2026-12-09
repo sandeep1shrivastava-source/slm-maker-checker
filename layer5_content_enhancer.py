@@ -723,7 +723,14 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
             run_h.font.size = Pt(13)
             _style_para(new_p, space_before=12, space_after=4, keep_next=True)
             return new_p
-        h = doc.add_heading(text_h, level=2)
+        try:
+            h = doc.add_heading(text_h, level=2)
+        except KeyError:
+            h = doc.add_paragraph("")
+            rh = h.add_run(text_h)
+            rh.bold = True
+            rh.font.name = base_font_name
+            rh.font.size = Pt(13)
         _style_para(h, space_before=12, space_after=4, keep_next=True)
         return h
 
