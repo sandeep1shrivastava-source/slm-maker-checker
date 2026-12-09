@@ -284,7 +284,7 @@ def _extract_l5_smart_chip_links(sheets_svc, spreadsheet_id: str, tab_title: str
                 spreadsheetId=spreadsheet_id,
                 ranges=[f"'{tab_title}'"],
                 includeGridData=True,
-                fields="sheets(data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri)))))))",
+                fields="sheets(data(startRow,startColumn,rowData(values(hyperlink,textFormatRuns(format(link(uri))),chipRuns(chip(richLinkProperties(uri)))))))",
             )
             .execute()
         )
@@ -295,6 +295,12 @@ def _extract_l5_smart_chip_links(sheets_svc, spreadsheet_id: str, tab_title: str
                 for r_off, r_obj in enumerate(grid.get("rowData", [])):
                     for c_off, cell in enumerate(r_obj.get("values", [])):
                         uri = cell.get("hyperlink") or ""
+                        if not uri:
+                            for crun in cell.get("chipRuns", []):
+                                chip_uri = crun.get("chip", {}).get("richLinkProperties", {}).get("uri", "")
+                                if chip_uri:
+                                    uri = chip_uri
+                                    break
                         if not uri:
                             for run in cell.get("textFormatRuns", []):
                                 link_uri = run.get("format", {}).get("link", {}).get("uri", "")
@@ -358,6 +364,7 @@ with tab_batch:
                     col_l4st = c_m8.selectbox("Layer-4 Audit Status Column", none_opts, index=guess_idx(["audit status", "status"], True), key="l5_col_l4st")
 
                     _l5_chips = _extract_l5_smart_chip_links(sheets_svc, tracker_id, selected_tab)
+                    st.caption(f"Smart Chips / Hyperlinks resolved in `{selected_tab}`: **{len(_l5_chips)}** | Active Manuscript Column: `{col_ms}`")
                     bypass_l4_gate = st.checkbox(
                         "Allow Direct Remediation Without Layer-4 Report Link (Unlock rows that have a valid Manuscript Link)",
                         value=False,
