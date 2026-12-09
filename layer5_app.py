@@ -679,7 +679,7 @@ with tab_batch:
                                                     header_row_1idx=hdr_row_1idx,
                                                     data_row_1idx=s_row,
                                                     headers_list=None,
-                                                    university_name=item.get("University", item.get("univ", univ_name)),
+                                                    university_name=item.get("University", item.get("University Name", item.get("Institution", item.get("univ", "")))),
                                                     program_name=item.get("Program", item.get("prog", "")),
                                                     subject_name=subj,
                                                     topic_title=topic,
