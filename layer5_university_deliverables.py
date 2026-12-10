@@ -137,31 +137,63 @@ def generate_deliverable_content(
             if s_bullets:
                 pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets[:5]})
 
-    subtopics = [b["title"] for b in pptx_slide_blocks][:8] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
-    subtopics = [s for s in subtopics if s.rstrip(":").strip().lower() not in _noise_titles]
+    subtopics = [b["title"] for b in pptx_slide_blocks][:10] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
+    _dedup_subs = []
+    _seen_sub = {_clean_topic_bare, (topic_title or "").strip().lower()}
+    for s in subtopics:
+        s_cln = s.rstrip(":").strip()
+        if not s_cln or s_cln.lower() in _noise_titles or s_cln.lower() in _seen_sub:
+            continue
+        _seen_sub.add(s_cln.lower())
+        _dedup_subs.append(s_cln)
+    subtopics = _dedup_subs
     sub_list_str = "; ".join(subtopics)
     snippet = re.sub(r"\s+", " ", (manuscript_text or "")).strip()[:6500]
+    # Extract real topic-aligned sentences from manuscript_text so Deterministic mode uses actual lecture content
+    _clean_ms_lines = [
+        re.sub(r"^(?:Continued\.+|Continued…|\[---\s*SLIDE\s*\d+\s*---\])\s*", "", ln, flags=re.I).strip()
+        for ln in (manuscript_text or "").splitlines()
+    ]
+    _clean_ms_lines = [
+        ln for ln in _clean_ms_lines
+        if len(ln) > 25 and not ln.lower().startswith(("course:", "subject:", "program:"))
+    ]
+
+    def _bullets_for_subtopic(st_label: str) -> List[str]:
+        kw = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", st_label) if w.lower() not in ("design", "management", "overview", "introduction", "unit", "module")]
+        matched = []
+        for idx_l, ln in enumerate(_clean_ms_lines):
+            if st_label.lower() in ln.lower() or (kw and sum(1 for k in kw if k in ln.lower()) >= max(1, len(kw) // 2)):
+                for cand in _clean_ms_lines[idx_l + 1 : idx_l + 6]:
+                    if cand.lower() == st_label.lower() or cand.lower() == _clean_topic_bare:
+                        continue
+                    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cand) if len(s.strip()) > 20]
+                    for s_item in (sents or [cand]):
+                        if len(s_item) > 165:
+                            s_item = s_item[:162].rsplit(" ", 1)[0] + "..."
+                        if s_item not in matched:
+                            matched.append(s_item)
+                        if len(matched) >= 4:
+                            break
+                if len(matched) >= 4:
+                    break
+        if len(matched) >= 2:
+            return matched[:4]
+        return [
+            f"Core principles and strategic role of {st_label} in {subject_name}.",
+            f"Key operational trade-offs, design parameters, and implementation frameworks for {st_label}.",
+            f"Practical enterprise application and performance metrics within {topic_title}.",
+        ]
+
     fallback_slides = pptx_slide_blocks if len(pptx_slide_blocks) >= 2 else [
-        {"title": f"{module_lbl}: {topic_title}", "bullets": [f"Subject: {subject_name}", f"Core Focus: {subtopics[0]}", "Academic & Practical Learning Outcomes"]},
-    ] + [
-        {
-            "title": st_name,
-            "bullets": [
-                f"Conceptual scope and operational definition of {st_name} within {subject_name}.",
-                f"Key analytical drivers, workflows, and decision criteria governing {st_name}.",
-                f"Enterprise application and measurable performance impact in {topic_title}.",
-            ],
-        }
-        for st_name in subtopics
-    ] + [
-        {
-            "title": f"Key Takeaways — {module_lbl}",
-            "bullets": [
-                f"Mastered {len(subtopics)} core pillars: {', '.join(subtopics[:4])}.",
-                f"Connected theoretical models in {topic_title} to real-world operational execution.",
-                "Prepared for analytical case evaluation and university assessment.",
-            ],
-        }
+        {"title": f"{module_lbl}: {re.sub(r'^(?:Unit|Module)\s*\d+\s*[:\-–]\s*', '', topic_title, flags=re.I)}", "bullets": [f"Subject: {subject_name}", f"Core Focus: {subtopics[0] if subtopics else topic_title}", "Intended Learning Outcomes & Practical Applications"]},
+        *[
+            {
+                "title": st_name,
+                "bullets": _bullets_for_subtopic(st_name),
+            }
+            for st_name in subtopics
+        ],
     ]
 
     if tag == "SLM":
@@ -403,7 +435,7 @@ def populate_pptx_template(
         joined = " ".join(sh.text_frame.text.strip() for sh in sl.shapes if sh.has_text_frame)
         if re.search(r"\bThank\s*You\b", joined, re.I):
             thank_idx = i
-        elif re.search(r"\bSummary\b", joined, re.I) and i > 0:
+        elif re.search(r"\b(?:Summary|Key\s*Takeaways)\b", joined, re.I) and i > 0:
             summary_indices.append(i)
     summary_idx = summary_indices[0] if summary_indices else None
 
