@@ -565,7 +565,14 @@ with tab_batch:
                                             orig_filename=f"{m_fname} {r_fname}",
                                             force_all=bool(gen_all_deliv_for_slm),
                                         )
-                                        if m_fname.lower().endswith(".pptx") and not gen_all_deliv_for_slm:
+                                        _is_src_pptx = m_fname.lower().endswith(".pptx")
+                                        if not _is_src_pptx:
+                                            try:
+                                                with zipfile.ZipFile(io.BytesIO(m_bytes)) as _zm:
+                                                    _is_src_pptx = any(n.startswith("ppt/") for n in _zm.namelist())
+                                            except Exception:
+                                                pass
+                                        if _is_src_pptx and not gen_all_deliv_for_slm:
                                             _row_deliv_type = "PPT"
                                         if m_fname.lower().endswith((".xlsx", ".xlsm")):
                                             def _batch_mcq_llm_fn(batch_items, rep_dict):
@@ -791,7 +798,7 @@ with tab_batch:
                                                     batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": _first_lnk})
                                                     continue
 
-                                            if m_fname.lower().endswith(".pptx"):
+                                            if _is_src_pptx:
                                                 final_bytes = remediate_pptx_bytes(
                                                     m_bytes,
                                                     program=item.get("_prog", "MBA"),

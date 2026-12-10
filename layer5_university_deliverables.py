@@ -32,8 +32,15 @@ def inspect_template_signature(template_bytes: bytes, filename: str, target_col:
     else:
         tag = "SLM"
 
-    if low_name.endswith(".pptx"):
-        return {"kind": "PPTX", "tag": tag}
+    import zipfile as _zf
+    _is_pptx_bytes = False
+    try:
+        with _zf.ZipFile(io.BytesIO(template_bytes)) as _z:
+            _is_pptx_bytes = any(n.startswith("ppt/") for n in _z.namelist())
+    except Exception:
+        pass
+    if low_name.endswith(".pptx") or _is_pptx_bytes or tag == "PPT":
+        return {"kind": "PPTX", "tag": "PPT"}
 
     import docx
     doc = docx.Document(io.BytesIO(template_bytes))
