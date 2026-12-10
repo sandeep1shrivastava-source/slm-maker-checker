@@ -94,7 +94,7 @@ def generate_deliverable_content(
     api_keys: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Generate structured, subtopic-specific content for SLM, FAQ, Misconceptions, or PPT deliverables."""
-    from layer5_content_enhancer import call_layer5_llm
+    from layer5_cloud import call_layer5_llm
 
     tag = sig.get("tag", "SLM")
     subtopics = _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
