@@ -362,7 +362,7 @@ def populate_pptx_template(
             if "Course:" in txt or "Subject:" in txt or "Module" in txt:
                 new_txt = (
                     f"Course: {_clean_xml_str(program or 'MBA / BBA')}\n"
-                    f"Subject: {_clean_xml_str(subject or title)}\n"
+                    f"Subject: {_clean_xml_str(re.sub(r'\.(pptx|docx|pdf)$', '', subject or title, flags=re.I))}\n"
                     f"{_clean_xml_str(module_lbl)}: {_clean_xml_str(title)}"
                 )
                 if shp.text_frame.paragraphs and shp.text_frame.paragraphs[0].runs:
@@ -385,15 +385,15 @@ def populate_pptx_template(
 
     content_indices = [i for i in range(1, total_existing) if i not in (summary_idx, thank_idx)]
 
+    unused_slide_indices = []
     for c_pos, slide_idx in enumerate(content_indices):
         sl = prs.slides[slide_idx]
         item = slides_data[c_pos] if c_pos < len(slides_data) else None
+        if item is None:
+            unused_slide_indices.append(slide_idx)
+            continue
         text_shapes = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
         if not text_shapes:
-            continue
-        if item is None:
-            for sh in text_shapes[1:]:
-                sh.text_frame.text = ""
             continue
 
         title_shp = text_shapes[0]
@@ -431,6 +431,12 @@ def populate_pptx_template(
         if len(t_shps) >= 2:
             body_s = max(t_shps[1:], key=lambda s: len(s.text_frame.text))
             body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in summary_bullets)
+
+    # Remove unused extra template slides in reverse order so no leftover sample slides remain
+    for del_idx in sorted(unused_slide_indices, reverse=True):
+        rId = prs.slides._sldIdLst[del_idx].rId
+        prs.part.drop_rel(rId)
+        del prs.slides._sldIdLst[del_idx]
 
     buf = io.BytesIO()
     prs.save(buf)
