@@ -360,10 +360,13 @@ def populate_pptx_template(
                 continue
             txt = shp.text_frame.text or ""
             if "Course:" in txt or "Subject:" in txt or "Module" in txt:
+                _clean_s = _clean_xml_str(re.sub(r'\.(pptx|docx|pdf)$', '', subject or title, flags=re.I))
+                _clean_s = re.sub(r'\bUnit\s*\d+\s*PPT.*$', '', _clean_s, flags=re.I).strip(" -–:") or _clean_s
+                _clean_t = re.sub(r'^(?:Module|Unit|Chapter)\s*\d+\s*[:\-–]\s*', '', _clean_xml_str(title), flags=re.I).strip() or _clean_xml_str(title)
                 new_txt = (
                     f"Course: {_clean_xml_str(program or 'MBA / BBA')}\n"
-                    f"Subject: {_clean_xml_str(re.sub(r'\.(pptx|docx|pdf)$', '', subject or title, flags=re.I))}\n"
-                    f"{_clean_xml_str(module_lbl)}: {_clean_xml_str(title)}"
+                    f"Subject: {_clean_s}\n"
+                    f"{_clean_xml_str(module_lbl)}: {_clean_t}"
                 )
                 if shp.text_frame.paragraphs and shp.text_frame.paragraphs[0].runs:
                     shp.text_frame.paragraphs[0].runs[0].text = new_txt
@@ -392,11 +395,12 @@ def populate_pptx_template(
         if item is None:
             unused_slide_indices.append(slide_idx)
             continue
-        text_shapes = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
-        if not text_shapes:
+        all_tf_shapes = [sh for sh in sl.shapes if sh.has_text_frame]
+        non_empty_shapes = [sh for sh in all_tf_shapes if sh.text_frame.text.strip()]
+        if not all_tf_shapes:
             continue
 
-        title_shp = text_shapes[0]
+        title_shp = non_empty_shapes[0] if non_empty_shapes else all_tf_shapes[0]
         if title_shp.text_frame.paragraphs and title_shp.text_frame.paragraphs[0].runs:
             title_shp.text_frame.paragraphs[0].runs[0].text = _clean_xml_str(item["title"])
             for r_ex in title_shp.text_frame.paragraphs[0].runs[1:]:
@@ -404,32 +408,33 @@ def populate_pptx_template(
         else:
             title_shp.text_frame.text = _clean_xml_str(item["title"])
 
-        if len(text_shapes) >= 2:
-            body_shp = max(text_shapes[1:], key=lambda s: len(s.text_frame.text))
+        other_tf_shapes = [sh for sh in all_tf_shapes if sh != title_shp]
+        if other_tf_shapes:
+            body_shp = max(other_tf_shapes, key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
             tf = body_shp.text_frame
             bullets = item.get("bullets") or []
             if tf.paragraphs:
                 p0 = tf.paragraphs[0]
                 if p0.runs:
-                    p0.runs[0].text = bullets[0] if bullets else ""
+                    p0.runs[0].text = f"• {_clean_xml_str(bullets[0])}" if bullets else ""
                     for r_ex in p0.runs[1:]:
                         r_ex.text = ""
                 else:
-                    p0.text = bullets[0] if bullets else ""
+                    p0.text = f"• {_clean_xml_str(bullets[0])}" if bullets else ""
                 for p_ex in tf.paragraphs[1:]:
                     p_ex.text = ""
                 for b_txt in bullets[1:]:
                     np = tf.add_paragraph()
-                    np.text = _clean_xml_str(b_txt)
+                    np.text = f"• {_clean_xml_str(b_txt)}"
                     if p0.runs and p0.runs[0].font.size:
                         for nr in np.runs:
                             nr.font.size = p0.runs[0].font.size
 
     if summary_idx is not None and summary_bullets:
         sl_sum = prs.slides[summary_idx]
-        t_shps = [sh for sh in sl_sum.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
-        if len(t_shps) >= 2:
-            body_s = max(t_shps[1:], key=lambda s: len(s.text_frame.text))
+        t_all = [sh for sh in sl_sum.shapes if sh.has_text_frame]
+        if len(t_all) >= 2:
+            body_s = max(t_all[1:], key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
             body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in summary_bullets)
 
     # Remove unused extra template slides in reverse order so no leftover sample slides remain
