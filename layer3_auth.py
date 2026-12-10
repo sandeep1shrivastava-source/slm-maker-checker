@@ -82,16 +82,41 @@ def get_current_auth_token() -> str:
 
 
 def send_otp_email(to_email: str, code: str) -> tuple[bool, str]:
-    host = str(st.secrets.get("SMTP_HOST", "smtp.gmail.com")).strip()
-    port = int(str(st.secrets.get("SMTP_PORT", 587)).strip())
-    user = str(st.secrets.get("SMTP_USER") or st.secrets.get("SENDER_EMAIL") or "").strip()
-    pwd = str(st.secrets.get("SMTP_PASS") or st.secrets.get("APP_PASSWORD") or "").strip()
+    smtp_block = st.secrets.get("smtp", {}) if hasattr(st, "secrets") else {}
+    host = str(
+        st.secrets.get("SMTP_HOST")
+        or (smtp_block.get("server") if isinstance(smtp_block, dict) else "")
+        or (smtp_block.get("host") if isinstance(smtp_block, dict) else "")
+        or "smtp.gmail.com"
+    ).strip()
+    port_raw = str(
+        st.secrets.get("SMTP_PORT")
+        or (smtp_block.get("port") if isinstance(smtp_block, dict) else "")
+        or 465
+    ).strip()
+    port = int(port_raw) if port_raw.isdigit() else 465
+    user = str(
+        st.secrets.get("SMTP_USER")
+        or st.secrets.get("SENDER_EMAIL")
+        or (smtp_block.get("user") if isinstance(smtp_block, dict) else "")
+        or (smtp_block.get("sender") if isinstance(smtp_block, dict) else "")
+        or ""
+    ).strip()
+    raw_pwd = str(
+        st.secrets.get("SMTP_PASS")
+        or st.secrets.get("APP_PASSWORD")
+        or st.secrets.get("SMTP_PASSWORD")
+        or (smtp_block.get("password") if isinstance(smtp_block, dict) else "")
+        or ""
+    ).strip()
+    # Strip internal spaces from 16-char Google App Passwords (e.g. "abcd efgh ijkl mnop")
+    pwd = re.sub(r"\s+", "", raw_pwd) if "gmail" in host.lower() else raw_pwd
 
     if not user or not pwd:
         return False, "SMTP_USER or SMTP_PASS is missing in Streamlit Secrets."
 
     msg = MIMEText(
-        f"Academic QA Platform (Layer-4 Document Auditor)\n\n"
+        f"Academic QA Platform (Layer-4 / Layer-5)\n\n"
         f"Your one-time sign-in verification code is: {code}\n\n"
         "This code expires in 15 minutes.",
         "plain",
@@ -101,26 +126,35 @@ def send_otp_email(to_email: str, code: str) -> tuple[bool, str]:
     msg["From"] = f"Academic QA Platform <{user}>"
     msg["To"] = to_email
 
-    try:
-        if port == 465:
-            with smtplib.SMTP_SSL(host, port, timeout=20) as server:
-                server.login(user, pwd)
-                server.sendmail(user, [to_email], msg.as_string())
-        else:
-            with smtplib.SMTP(host, port, timeout=20) as server:
-                server.ehlo()
-                server.starttls()
-                server.ehlo()
-                server.login(user, pwd)
-                server.sendmail(user, [to_email], msg.as_string())
-        return True, "Sent"
-    except smtplib.SMTPAuthenticationError:
-        return (
-            False,
-            "SMTP login rejected. Ensure SMTP_USER is your full email and SMTP_PASS is a 16-character App Password.",
-        )
-    except Exception as exc:
-        return False, f"SMTP error ({type(exc).__name__}): {exc}"
+    ports_to_try = [port] + ([587] if port == 465 else [465] if port == 587 else [])
+    last_err = None
+    for try_port in ports_to_try:
+        try:
+            if try_port == 465:
+                with smtplib.SMTP_SSL(host, try_port, timeout=20) as server:
+                    server.ehlo()
+                    server.login(user, pwd)
+                    server.sendmail(user, [to_email], msg.as_string())
+            else:
+                with smtplib.SMTP(host, try_port, timeout=20) as server:
+                    server.ehlo()
+                    server.starttls()
+                    server.ehlo()
+                    server.login(user, pwd)
+                    server.sendmail(user, [to_email], msg.as_string())
+            return True, "Sent"
+        except smtplib.SMTPAuthenticationError:
+            return (
+                False,
+                "SMTP login rejected. Ensure SMTP_USER is your full email and SMTP_PASS is a 16-character Google App Password.",
+            )
+        except Exception as exc:
+            last_err = exc
+
+    return (
+        False,
+        f"SMTP error ({type(last_err).__name__}): {last_err}. Check that SMTP_PASS is a valid 16-char App Password (not your regular login password) and SMTP_HOST/SMTP_PORT match your provider.",
+    )
 
 
 def _l5_sso():
