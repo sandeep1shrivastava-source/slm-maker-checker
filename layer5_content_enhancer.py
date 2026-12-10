@@ -454,6 +454,8 @@ def _sanitize_xml_obj(obj):
 
 
 def resolve_clean_unit_title(raw_topic: str, ch_txt: str, filename: str = "") -> str:
+    if raw_topic and ("[--- SLIDE" in raw_topic or re.match(r"^(?:Course|Subject|Program)\s*:", raw_topic.strip(), re.I)):
+        raw_topic = ""
     t = str(raw_topic or "").strip()
     generic = {"full content", "slm", "mcq", "mcqs", "qb", "question bank", "ppt", "unit", "chapter", "module", ""}
     is_placeholder = (t.lower() in generic) or bool(re.match(r"^(row|unit|chapter|module)[_\-\s]*\d+$", t, re.I)) or len(t) < 4

@@ -108,22 +108,37 @@ def generate_deliverable_content(
     _raw_s = re.sub(r"\b(?:Unit|Module|Chapter)\s*\d+\s*(?:PPT|SLM|FAQ).*$", "", _raw_s, flags=re.I).strip(" -–:")
     _abbr_map = {"p&om": "Production and Operations Management", "pom": "Principles of Marketing", "scm": "Supply Chain Management", "mis": "Management Information Systems", "fm": "Financial Management"}
     subject_name = _abbr_map.get(_raw_s.lower(), _raw_s or subject_name)
+    _noise_titles = {"thank you", "summary", "introduction", "overview", "objectives", "conclusion", "references", "recap"}
+    _clean_topic_bare = re.sub(r"^(?:Unit|Module|Chapter)\s*[0-9A-Za-z]+\s*[:\-–]\s*", "", topic_title or "", flags=re.I).strip().lower()
     pptx_slide_blocks = []
+    seen_st = set()
     if "[--- SLIDE " in (manuscript_text or ""):
         raw_blocks = re.split(r"\[---\s*SLIDE\s*\d+\s*---\]", manuscript_text)
         for blk in raw_blocks[1:]:
-            b_lines = [ln.strip() for ln in blk.splitlines() if ln.strip() and not ln.strip().lower().startswith(("course:", "subject:"))]
+            b_lines = [ln.strip() for ln in blk.splitlines() if ln.strip() and not ln.strip().lower().startswith(("course:", "subject:", "program:"))]
             if not b_lines:
                 continue
-            s_title = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", b_lines[0], flags=re.I).strip() or topic_title
-            if s_title.lower() in ("thank you", "summary"):
+            s_title = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", b_lines[0], flags=re.I).strip().rstrip(":").strip()
+            if not s_title:
                 continue
-            s_bullets = [ln for ln in b_lines[1:] if ln.lower() != topic_title.lower()][:5]
-            if not s_bullets:
-                s_bullets = [s_title]
-            pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets})
+            low_st = s_title.lower()
+            if low_st in _noise_titles or low_st == _clean_topic_bare or low_st == (topic_title or "").lower() or re.match(r"^(?:unit|module)\s*[0-9a-z]+$", low_st):
+                continue
+            if low_st in seen_st:
+                continue
+            seen_st.add(low_st)
+            s_bullets = []
+            for ln in b_lines[1:]:
+                cln = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", ln, flags=re.I).strip()
+                if cln and cln.lower() not in (low_st, _clean_topic_bare, (topic_title or "").lower()):
+                    if len(cln) > 165:
+                        cln = cln[:162].rsplit(" ", 1)[0] + "..."
+                    s_bullets.append(cln)
+            if s_bullets:
+                pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets[:5]})
 
-    subtopics = [b["title"] for b in pptx_slide_blocks if b["title"].lower() != module_lbl.lower()][:8] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
+    subtopics = [b["title"] for b in pptx_slide_blocks][:8] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
+    subtopics = [s for s in subtopics if s.rstrip(":").strip().lower() not in _noise_titles]
     sub_list_str = "; ".join(subtopics)
     snippet = re.sub(r"\s+", " ", (manuscript_text or "")).strip()[:6500]
     fallback_slides = pptx_slide_blocks if len(pptx_slide_blocks) >= 2 else [
@@ -382,16 +397,17 @@ def populate_pptx_template(
                 else:
                     shp.text_frame.text = new_txt
 
-    summary_idx = None
+    summary_indices = []
     thank_idx = None
     for i, sl in enumerate(prs.slides):
         joined = " ".join(sh.text_frame.text.strip() for sh in sl.shapes if sh.has_text_frame)
         if re.search(r"\bThank\s*You\b", joined, re.I):
             thank_idx = i
         elif re.search(r"\bSummary\b", joined, re.I) and i > 0:
-            summary_idx = i
+            summary_indices.append(i)
+    summary_idx = summary_indices[0] if summary_indices else None
 
-    content_indices = [i for i in range(1, total_existing) if i not in (summary_idx, thank_idx)]
+    content_indices = [i for i in range(1, total_existing) if i not in summary_indices and i != thank_idx]
 
     unused_slide_indices = []
     for c_pos, slide_idx in enumerate(content_indices):
@@ -456,7 +472,7 @@ def populate_pptx_template(
             body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in summary_bullets)
 
     # Remove unused extra template slides in reverse order so no leftover sample slides remain
-    for del_idx in sorted(unused_slide_indices, reverse=True):
+    for del_idx in sorted(set(unused_slide_indices + summary_indices[1:]), reverse=True):
         rId = prs.slides._sldIdLst[del_idx].rId
         prs.part.drop_rel(rId)
         del prs.slides._sldIdLst[del_idx]
