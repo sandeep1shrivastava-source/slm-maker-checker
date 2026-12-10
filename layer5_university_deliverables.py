@@ -104,6 +104,10 @@ def generate_deliverable_content(
     from layer5_cloud import call_layer5_llm
 
     tag = sig.get("tag", "SLM")
+    _raw_s = re.sub(r"\.(pptx|docx|pdf)$", "", subject_name or "", flags=re.I).strip()
+    _raw_s = re.sub(r"\b(?:Unit|Module|Chapter)\s*\d+\s*(?:PPT|SLM|FAQ).*$", "", _raw_s, flags=re.I).strip(" -–:")
+    _abbr_map = {"p&om": "Production and Operations Management", "pom": "Principles of Marketing", "scm": "Supply Chain Management", "mis": "Management Information Systems", "fm": "Financial Management"}
+    subject_name = _abbr_map.get(_raw_s.lower(), _raw_s or subject_name)
     pptx_slide_blocks = []
     if "[--- SLIDE " in (manuscript_text or ""):
         raw_blocks = re.split(r"\[---\s*SLIDE\s*\d+\s*---\]", manuscript_text)
@@ -133,7 +137,7 @@ def generate_deliverable_content(
                 f"Enterprise application and measurable performance impact in {topic_title}.",
             ],
         }
-        for st_name in subtopics[:5]
+        for st_name in subtopics
     ] + [
         {
             "title": f"Key Takeaways — {module_lbl}",
@@ -171,7 +175,7 @@ def generate_deliverable_content(
                     f"Clarification: Within {topic_title}, {st_name} directly shapes end-to-end coordination, cost efficiency, and customer value. "
                     f"Effective management requires integrating {st_name.lower()} with upstream and downstream processes rather than treating it as a standalone clerical task.",
                 )
-                for st_name in subtopics[:5]
+                for st_name in subtopics
             ],
             "slides": fallback_slides,
             "summary_bullets": fallback_slides[-1]["bullets"],
@@ -184,7 +188,7 @@ def generate_deliverable_content(
                     f"{st_name} is a core component of {topic_title} that enables organizations to align operational capabilities with strategic customer objectives. "
                     f"By structuring workflows around {st_name.lower()}, managers improve responsiveness, reduce operational friction, and achieve measurable performance gains across the value chain.",
                 )
-                for st_name in subtopics[:5]
+                for st_name in subtopics
             ],
             "slides": fallback_slides,
             "summary_bullets": fallback_slides[-1]["bullets"],
@@ -362,6 +366,7 @@ def populate_pptx_template(
             if "Course:" in txt or "Subject:" in txt or "Module" in txt:
                 _clean_s = _clean_xml_str(re.sub(r'\.(pptx|docx|pdf)$', '', subject or title, flags=re.I))
                 _clean_s = re.sub(r'\bUnit\s*\d+\s*PPT.*$', '', _clean_s, flags=re.I).strip(" -–:") or _clean_s
+                _clean_s = {"p&om": "Production and Operations Management", "pom": "Principles of Marketing", "scm": "Supply Chain Management"}.get(_clean_s.lower(), _clean_s)
                 _clean_t = re.sub(r'^(?:Module|Unit|Chapter)\s*\d+\s*[:\-–]\s*', '', _clean_xml_str(title), flags=re.I).strip() or _clean_xml_str(title)
                 new_txt = (
                     f"Course: {_clean_xml_str(program or 'MBA / BBA')}\n"
@@ -408,9 +413,22 @@ def populate_pptx_template(
         else:
             title_shp.text_frame.text = _clean_xml_str(item["title"])
 
+        # Deduplicate "MODULE 4: Unit 4: ..." on Slide 1 if item["title"] has redundant prefix
+        _item_title = _clean_xml_str(item["title"])
+        if c_pos == 0:
+            _item_title = re.sub(r"^(?:MODULE|UNIT)\s*\d+\s*[:\-–]\s*(?=(?:Unit|Module)\s*\d+)", "", _item_title, flags=re.I).strip()
+            if title_shp.text_frame.paragraphs and title_shp.text_frame.paragraphs[0].runs:
+                title_shp.text_frame.paragraphs[0].runs[0].text = _item_title
+
         other_tf_shapes = [sh for sh in all_tf_shapes if sh != title_shp]
+        if not other_tf_shapes and item.get("bullets"):
+            from pptx.util import Inches
+            body_shp = sl.shapes.add_textbox(Inches(0.85), Inches(2.15), Inches(11.6), Inches(4.5))
+            body_shp.text_frame.word_wrap = True
+            other_tf_shapes = [body_shp]
         if other_tf_shapes:
             body_shp = max(other_tf_shapes, key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
+            body_shp.text_frame.word_wrap = True
             tf = body_shp.text_frame
             bullets = item.get("bullets") or []
             if tf.paragraphs:
