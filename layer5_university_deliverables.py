@@ -114,28 +114,55 @@ def generate_deliverable_content(
     seen_st = set()
     if "[--- SLIDE " in (manuscript_text or ""):
         raw_blocks = re.split(r"\[---\s*SLIDE\s*\d+\s*---\]", manuscript_text)
-        for blk in raw_blocks[1:]:
-            b_lines = [ln.strip() for ln in blk.splitlines() if ln.strip() and not ln.strip().lower().startswith(("course:", "subject:", "program:"))]
+        for sl_pos, blk in enumerate(raw_blocks[1:], start=1):
+            b_lines = [
+                ln.strip() for ln in blk.splitlines()
+                if ln.strip() and not ln.strip().lower().startswith(("course:", "subject:", "program:"))
+            ]
             if not b_lines:
+                continue
+            # Strip running header/footer equal to Unit number or bare topic title ("Product Design", "Unit 4")
+            while b_lines and (
+                b_lines[0].lower() in (_clean_topic_bare, (topic_title or "").lower())
+                or re.match(r"^(?:unit|module)\s*[0-9a-z]+$", b_lines[0].lower())
+            ):
+                b_lines.pop(0)
+            while b_lines and (
+                b_lines[-1].lower() in (_clean_topic_bare, (topic_title or "").lower())
+                or re.match(r"^(?:unit|module)\s*[0-9a-z]+$", b_lines[-1].lower())
+            ):
+                b_lines.pop()
+            if not b_lines:
+                continue
+            # Skip Slide 2 Agenda-only list (all short lines, no sentences > 65 chars) if real content slides follow
+            if sl_pos == 2 and len(b_lines) >= 4 and max(len(x) for x in b_lines) < 65:
                 continue
             s_title = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", b_lines[0], flags=re.I).strip().rstrip(":").strip()
             if not s_title:
                 continue
             low_st = s_title.lower()
-            if low_st in _noise_titles or low_st == _clean_topic_bare or low_st == (topic_title or "").lower() or re.match(r"^(?:unit|module)\s*[0-9a-z]+$", low_st):
-                continue
-            if low_st in seen_st:
+            if low_st in _noise_titles or low_st in seen_st:
                 continue
             seen_st.add(low_st)
+
+            # Split dense lecture paragraphs into crisp, scannable slide bullets
             s_bullets = []
             for ln in b_lines[1:]:
                 cln = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", ln, flags=re.I).strip()
-                if cln and cln.lower() not in (low_st, _clean_topic_bare, (topic_title or "").lower()):
-                    if len(cln) > 165:
-                        cln = cln[:162].rsplit(" ", 1)[0] + "..."
-                    s_bullets.append(cln)
+                if not cln or cln.lower() in (low_st, _clean_topic_bare, "introduction:", "introduction"):
+                    continue
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cln) if len(s.strip()) > 18]
+                for s_item in (sents or [cln]):
+                    if len(s_item) > 155:
+                        s_item = s_item[:152].rsplit(" ", 1)[0] + "..."
+                    if s_item not in s_bullets:
+                        s_bullets.append(s_item)
+                    if len(s_bullets) >= 4:
+                        break
+                if len(s_bullets) >= 4:
+                    break
             if s_bullets:
-                pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets[:5]})
+                pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets[:4]})
 
     subtopics = [b["title"] for b in pptx_slide_blocks][:10] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
     _dedup_subs = []
