@@ -1475,28 +1475,67 @@ def _legacy_build_deterministic_fallback_report(
 
 def _compute_deterministic_syllabus_map(syllabus_text: str, target_text: str, is_mcq: bool = False):
     import re as _re
-    _skip = {'learning objectives', 'objectives', 'structure', 'course structure', 'syllabus', 'contents', 'references', 'recommended books', 'textbooks'}
+    _skip = {
+        "learning objectives", "objectives", "structure", "course structure", "syllabus",
+        "contents", "references", "recommended books", "textbooks", "module introduction",
+        "module overview", "session overview", "session summary", "additional resources",
+        "in this module", "guidelines for this module", "guidelines for in-segment & graded questions",
+    }
+    _boilerplate_re = _re.compile(
+        r"^(?:welcome to|in this (?:module|session|segment|video)|before you (?:get started|proceed)|"
+        r"graded questions|refer to the following|disclaimer|people you will hear from|subject matter expert|"
+        r"this module has a lot|let'?s (?:watch|see|hear|begin|test|summarise|summarize)|now,? let'?s|"
+        r"for your reference|you can refer to|please take a printout|attempt (?:a few|the) assessment)",
+        _re.I,
+    )
     _um = _re.search(r"\b(?:Unit|Chapter)\s+(\d+)\b", target_text[:1200], _re.I)
     if _um:
         _un = _um.group(1)
         _sc = _re.search(rf"(?is)(?:Unit|Chapter)\s+{_un}\b[:\-\s].*?(?=\n(?:Unit|Chapter)\s+(?!{_un}\b)\d+\b|$)", syllabus_text)
         if _sc and len(_sc.group(0)) >= 80:
             syllabus_text = _sc.group(0)
-    _raw = [ln.strip(' -*\t•') for ln in syllabus_text.splitlines() if len(ln.strip()) >= 6]
-    _lines = [ln for ln in _raw if ln.lower().rstrip(':') not in _skip and not ln.lower().startswith(('course', 'subject', 'credit', 'semester', 'total', 'page'))][:30]
+
+    _raw = [ln.strip(" -*\t•") for ln in syllabus_text.splitlines() if len(ln.strip()) >= 8]
+    _clean_topics = []
+    _seen_t = set()
+    for ln in _raw:
+        low_ln = ln.lower().rstrip(":").strip()
+        if low_ln in _skip or low_ln.startswith(("course", "subject", "credit", "semester", "total", "page", "phd,", "http")):
+            continue
+        if _boilerplate_re.search(ln):
+            continue
+        # Reject broken PDF extractions missing spaces (e.g. "Welcometothemoduleon...")
+        words = _re.findall(r"[A-Za-z]+", ln)
+        if not words or max((len(w) for w in words), default=0) > 24:
+            continue
+        # Prefer concise topic headings & learning-objective bullets over long narrative paragraphs
+        if len(ln) > 130:
+            continue
+        if low_ln not in _seen_t:
+            _seen_t.add(low_ln)
+            _clean_topics.append(ln)
+        if len(_clean_topics) >= 25:
+            break
+
+    _lines = _clean_topics or [ln for ln in _raw if len(ln) <= 130][:20]
     _low = target_text.lower()
     _rows, _cov = [], 0
-    _stop = {'unit', 'module', 'chapter', 'introduction', 'concepts', 'overview', 'study', 'using', 'based', 'their', 'which', 'between', 'approaches', 'theory', 'applications'}
+    _stop = {"unit", "module", "chapter", "introduction", "concepts", "overview", "study", "using", "based", "their", "which", "between", "approaches", "theory", "applications", "role", "impact", "factors", "function"}
     for _i, _st in enumerate(_lines, 1):
-        _kws = [w for w in _re.findall(r'[a-z]{4,}', _st.lower()) if w not in _stop]
+        _kws = [w for w in _re.findall(r"[a-z]{4,}", _st.lower()) if w not in _stop]
         _m = [w for w in _kws if w in _low]
-        _hit = bool(_kws) and (len(_m) / len(_kws)) >= 0.5
+        _hit = bool(_kws) and (len(_m) / len(_kws)) >= 0.45
         _cov += int(_hit)
-        _rows.append({'unit': str(_i), 'topic': _st[:110], 'items_covered': f'Matched ({len(_m)}/{len(_kws)} terms)' if _hit else 'Missing / Low coverage', 'status': '✔ Covered' if _hit else '✘ Missing'})
+        _rows.append({
+            "unit": str(_i),
+            "topic": _st[:110],
+            "items_covered": f"Matched ({len(_m)}/{len(_kws)} terms)" if _hit else "Missing / Low coverage",
+            "status": "✔ Covered" if _hit else "✘ Missing",
+        })
     _tot = max(1, len(_rows))
     _pct = round((_cov / _tot) * 100, 1)
-    _stat = 'Fully mapped' if _pct >= 85 else ('Partly mapped' if _pct >= 35 else 'Poorly mapped')
-    _verd = f'Deterministic syllabus cross-check: {_cov}/{_tot} topics ({_pct}%) matched in {"question bank" if is_mcq else "manuscript"}.'
+    _stat = "Fully mapped" if _pct >= 80 else ("Partly mapped" if _pct >= 35 else "Poorly mapped")
+    _verd = f"Deterministic syllabus cross-check: {_cov}/{_tot} topics ({_pct}%) matched in {'question bank' if is_mcq else 'manuscript'}."
     return _rows, _stat, _verd, _pct
 
 def build_deterministic_fallback_report(
@@ -1656,6 +1695,31 @@ def build_deterministic_fallback_report(
             rep["syllabus_mapping"] = _rows
             rep["syllabus_mapping_status"] = _st_lbl
             rep["mapping_verdict"] = _verd
+            # Apply realistic deterministic deductions when syllabus coverage is low or mismatched
+            if _pct_s < 25.0:
+                _sm_ded = 10
+                _cov_ded = 10
+                rep["overall_score"] = max(0, float(rep.get("overall_score", 100)) - (_sm_ded + _cov_ded))
+                rep["subject_relevance_verdict"] = (
+                    f"Low syllabus alignment ({_pct_s}% topic overlap). Verify that the correct syllabus file was paired with '{title}'."
+                )
+                for _sb in rep.get("score_breakdown", []):
+                    if "Subject mismatch" in _sb.get("criteria", ""):
+                        _sb["deducted"] = f"-{_sm_ded}%"
+                        _sb["finding"] = f"Low domain overlap ({_pct_s}%) with uploaded syllabus — check syllabus file pairing."
+                    elif "Subject knowledge" in _sb.get("criteria", ""):
+                        _sb["deducted"] = f"-{_cov_ded}%"
+                        _sb["finding"] = f"Deterministic coverage gap: only {_pct_s}% of extracted syllabus topics matched."
+                rep.setdefault("priority_fixes", []).insert(
+                    0, f"Verify syllabus pairing for '{title}' (only {_pct_s}% deterministic topic match)."
+                )
+            elif _pct_s < 50.0:
+                _cov_ded = 6
+                rep["overall_score"] = max(0, float(rep.get("overall_score", 100)) - _cov_ded)
+                for _sb in rep.get("score_breakdown", []):
+                    if "Subject knowledge" in _sb.get("criteria", ""):
+                        _sb["deducted"] = f"-{_cov_ded}%"
+                        _sb["finding"] = f"Partial syllabus coverage ({_pct_s}%) in deterministic cross-check."
         rep["layer2_slm_matrix"] = []
         rep["layer2_mcq_defects"] = [
             {
@@ -3184,6 +3248,17 @@ def main():
                     import re as _re_syl
                     _syl_urls = _re_syl.findall(r"https?://[^\s,;]+", str(row_syl_url))
                     _merged_syl = []
+                    if len(_syl_urls) > 1:
+                        _subj_toks = [w for w in re.findall(r"[a-z]{3,}", f"{subj} {prog} {topic}".lower()) if w not in ("sem", "unit", "module", "chapter", "ppt", "pdf")]
+                        _scored_urls = []
+                        for _su in _syl_urls:
+                            _s_id_tmp = extract_drive_id(_su)
+                            _s_txt_tmp = row_syllabus_cache.get(_s_id_tmp, "")
+                            _hits = sum(1 for tk in _subj_toks if tk in (_su + " " + _s_txt_tmp[:2500]).lower())
+                            _scored_urls.append((_hits, _su))
+                        _scored_urls.sort(key=lambda x: x[0], reverse=True)
+                        if _scored_urls[0][0] > 0:
+                            _syl_urls = [_scored_urls[0][1]]
                     for _u_idx, _s_url in enumerate(_syl_urls, 1):
                         s_id = extract_drive_id(_s_url)
                         if s_id:
