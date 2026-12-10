@@ -18,6 +18,7 @@ from layer5_university_deliverables import (
     load_university_template_registry,
     load_university_templates_from_drive_folder,
     classify_requested_deliverable_type,
+    remediate_pptx_bytes,
     run_university_deliverables_for_row,
 )
 from layer5_cloud import (
@@ -564,6 +565,8 @@ with tab_batch:
                                             orig_filename=f"{m_fname} {r_fname}",
                                             force_all=bool(gen_all_deliv_for_slm),
                                         )
+                                        if m_fname.lower().endswith(".pptx") and not gen_all_deliv_for_slm:
+                                            _row_deliv_type = "PPT"
                                         if m_fname.lower().endswith((".xlsx", ".xlsm")):
                                             def _batch_mcq_llm_fn(batch_items, rep_dict):
                                                 items_payload = [
@@ -787,6 +790,39 @@ with tab_batch:
                                                     )
                                                     batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": _first_lnk})
                                                     continue
+
+                                            if m_fname.lower().endswith(".pptx"):
+                                                final_bytes = remediate_pptx_bytes(
+                                                    m_bytes,
+                                                    program=item.get("_prog", "MBA"),
+                                                    subject=subj,
+                                                    module_lbl=topic,
+                                                    title=topic,
+                                                    r1_parsed=r1_parsed,
+                                                )
+                                                out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}.pptx"
+                                                mime_t = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                                                st_lbl = f"PPT Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
+                                                drv_url = upload_to_drive_hierarchy(drive_svc, target_folder_id, hierarchy, out_name, final_bytes, mime_t)
+                                                zf.writestr(out_name, final_bytes)
+                                                hist_line = f"[Layer-5 v{cyc_n} | {ts} | {st_lbl}] {drv_url}"
+                                                sync_layer5_sheet_row(
+                                                    sheets_svc=sheets_svc,
+                                                    spreadsheet_id=tracker_id,
+                                                    tab_name=selected_tab,
+                                                    header_row_1idx=hdr_row_1idx,
+                                                    data_row_1idx=s_row,
+                                                    l5_link_col_0idx=l5_link_idx,
+                                                    l5_status_col_0idx=l5_stat_idx,
+                                                    remediated_link=drv_url,
+                                                    status_text=st_lbl,
+                                                    write_headers=(write_l5_hdrs and step_i == 1),
+                                                    history_col_0idx=hist_idx,
+                                                    history_entry=hist_line,
+                                                    write_history_header=(write_hist_hdr and step_i == 1),
+                                                )
+                                                batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": drv_url})
+                                                continue
 
                                             if ai_provider.startswith("Deterministic"):
                                                 pl = fb

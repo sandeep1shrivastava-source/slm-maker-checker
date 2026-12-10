@@ -97,10 +97,25 @@ def generate_deliverable_content(
     from layer5_cloud import call_layer5_llm
 
     tag = sig.get("tag", "SLM")
-    subtopics = _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
+    pptx_slide_blocks = []
+    if "[--- SLIDE " in (manuscript_text or ""):
+        raw_blocks = re.split(r"\[---\s*SLIDE\s*\d+\s*---\]", manuscript_text)
+        for blk in raw_blocks[1:]:
+            b_lines = [ln.strip() for ln in blk.splitlines() if ln.strip() and not ln.strip().lower().startswith(("course:", "subject:"))]
+            if not b_lines:
+                continue
+            s_title = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", b_lines[0], flags=re.I).strip() or topic_title
+            if s_title.lower() in ("thank you", "summary"):
+                continue
+            s_bullets = [ln for ln in b_lines[1:] if ln.lower() != topic_title.lower()][:5]
+            if not s_bullets:
+                s_bullets = [s_title]
+            pptx_slide_blocks.append({"title": s_title, "bullets": s_bullets})
+
+    subtopics = [b["title"] for b in pptx_slide_blocks if b["title"].lower() != module_lbl.lower()][:8] or _extract_module_subtopics(manuscript_text, module_lbl, topic_title)
     sub_list_str = "; ".join(subtopics)
     snippet = re.sub(r"\s+", " ", (manuscript_text or "")).strip()[:6500]
-    fallback_slides = [
+    fallback_slides = pptx_slide_blocks if len(pptx_slide_blocks) >= 2 else [
         {"title": f"{module_lbl}: {topic_title}", "bullets": [f"Subject: {subject_name}", f"Core Focus: {subtopics[0]}", "Academic & Practical Learning Outcomes"]},
     ] + [
         {
@@ -747,3 +762,30 @@ def run_university_deliverables_for_row(
         ).execute()
 
     return outputs
+
+def remediate_pptx_bytes(
+    pptx_bytes: bytes,
+    program: str,
+    subject: str,
+    module_lbl: str,
+    title: str,
+    r1_parsed: Optional[Dict[str, Any]] = None,
+) -> bytes:
+    """Safely remediate a source .pptx presentation in-place without invoking python-docx."""
+    from pptx import Presentation
+
+    prs = Presentation(io.BytesIO(pptx_bytes))
+    for sl in prs.slides:
+        for shp in sl.shapes:
+            if not shp.has_text_frame:
+                continue
+            for p in shp.text_frame.paragraphs:
+                for r in p.runs:
+                    if r.text:
+                        cleaned = re.sub(r"\bContinued\.{2,}|Continued…", "Continued", r.text)
+                        cleaned = _clean_xml_str(cleaned)
+                        if cleaned != r.text:
+                            r.text = cleaned
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
