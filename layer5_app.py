@@ -806,6 +806,8 @@ with tab_batch:
                                                     module_lbl=topic,
                                                     title=topic,
                                                     r1_parsed=r1_parsed,
+                                                    ai_provider=ai_provider,
+                                                    api_keys=api_keys,
                                                 )
                                                 out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}.pptx"
                                                 mime_t = "application/vnd.openxmlformats-officedocument.presentationml.presentation"

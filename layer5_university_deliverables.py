@@ -783,22 +783,163 @@ def remediate_pptx_bytes(
     module_lbl: str,
     title: str,
     r1_parsed: Optional[Dict[str, Any]] = None,
+    ai_provider: str = "Deterministic Offline Scaffolding",
+    api_keys: Optional[Dict[str, str]] = None,
 ) -> bytes:
-    """Safely remediate a source .pptx presentation in-place without invoking python-docx."""
+    """Remedate and enhance a source .pptx presentation slide-by-slide (LLM + deterministic instructional upgrades)."""
     from pptx import Presentation
+    from pptx.util import Pt
+    from layer5_cloud import call_layer5_llm
 
     prs = Presentation(io.BytesIO(pptx_bytes))
-    for sl in prs.slides:
-        for shp in sl.shapes:
-            if not shp.has_text_frame:
-                continue
-            for p in shp.text_frame.paragraphs:
-                for r in p.runs:
-                    if r.text:
-                        cleaned = re.sub(r"\bContinued\.{2,}|Continued…", "Continued", r.text)
-                        cleaned = _clean_xml_str(cleaned)
-                        if cleaned != r.text:
-                            r.text = cleaned
+    clean_subj = _clean_xml_str(re.sub(r"\.(pptx|docx|pdf)$", "", subject or title, flags=re.I))
+    clean_title = _clean_xml_str(title or module_lbl)
+
+    # 1. Extract current slide text so we can enhance each slide
+    slide_snapshots = []
+    for idx, sl in enumerate(prs.slides):
+        t_shps = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+        raw_lines = []
+        for sh in t_shps:
+            for p in sh.text_frame.paragraphs:
+                txt = _clean_xml_str(p.text or "").strip()
+                if txt:
+                    raw_lines.append(txt)
+        slide_snapshots.append({"idx": idx, "lines": raw_lines})
+
+    # 2. Build enhanced slide content (via LLM when active, or structured deterministic academic synthesis)
+    enhanced_map: Dict[int, Dict[str, Any]] = {}
+    for snap in slide_snapshots[1:]:
+        idx = snap["idx"]
+        lines = snap["lines"]
+        if not lines:
+            continue
+        raw_head = re.sub(r"^(?:Continued\.+|Continued…)\s*", "", lines[0], flags=re.I).strip()
+        if raw_head.lower() in ("thank you", "summary"):
+            continue
+        body_lines = [
+            re.sub(r"^(?:Continued\.+|Continued…)\s*", "", ln, flags=re.I).strip()
+            for ln in lines[1:]
+            if ln.strip().lower() not in (clean_title.lower(), clean_subj.lower())
+        ]
+        # Convert dense prose paragraphs into crisp, high-impact academic bullets
+        bullets: List[str] = []
+        for bl in body_lines:
+            parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", bl) if len(s.strip()) > 12]
+            for pt_s in (parts or [bl]):
+                if len(pt_s) > 165:
+                    pt_s = pt_s[:162].rsplit(" ", 1)[0] + "..."
+                bullets.append(pt_s)
+        if not bullets:
+            bullets = [
+                f"Core conceptual scope and analytical framework of {raw_head}.",
+                f"Practical implementation and strategic relevance within {clean_title}.",
+            ]
+        enhanced_map[idx] = {
+            "title": raw_head or clean_title,
+            "bullets": bullets[:5],
+        }
+
+    if ai_provider and not ai_provider.startswith("Deterministic") and api_keys and enhanced_map:
+        slide_digest = "\n".join(
+            f"Slide {k+1} ({v['title']}): " + " | ".join(v["bullets"][:3])
+            for k, v in list(enhanced_map.items())[:14]
+        )
+        prompt = (
+            f"You are an Instructional Designer remediating a university lecture presentation for {clean_subj} — {clean_title}.\n"
+            "Upgrade every slide below so each has a crisp academic title (no 'Continued...') and 3-4 clear, well-structured, "
+            "actionable academic bullet points with concrete industry terminology.\n"
+            f"Current Slides:\n{slide_digest}\n"
+            'Return strictly JSON: {"slides": {"2": {"title": "...", "bullets": ["...", "..."]}}}'
+        )
+        res = call_layer5_llm(prompt, ai_provider, api_keys, {"slides": {}})
+        if isinstance(res, dict) and isinstance(res.get("slides"), dict):
+            for k_str, s_val in res["slides"].items():
+                try:
+                    k_int = int(k_str) - 1
+                except Exception:
+                    continue
+                if k_int in enhanced_map and isinstance(s_val, dict):
+                    if s_val.get("title"):
+                        enhanced_map[k_int]["title"] = _clean_xml_str(str(s_val["title"]))
+                    if isinstance(s_val.get("bullets"), list) and s_val["bullets"]:
+                        enhanced_map[k_int]["bullets"] = [_clean_xml_str(str(b)) for b in s_val["bullets"][:5] if str(b).strip()]
+
+    # 3. Write enhanced content back into each slide while preserving template layout, fonts, and logos
+    for idx, sl in enumerate(prs.slides):
+        t_shps = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+        if not t_shps:
+            continue
+        if idx == 0:
+            for sh in t_shps:
+                txt = sh.text_frame.text or ""
+                if "Course:" in txt or "Subject:" in txt or "Unit" in txt or "Module" in txt:
+                    new_cov = f"Course: {_clean_xml_str(program or 'MBA')}\nSubject: {clean_subj}\n{clean_title}"
+                    if sh.text_frame.paragraphs and sh.text_frame.paragraphs[0].runs:
+                        sh.text_frame.paragraphs[0].runs[0].text = new_cov
+                        for r_ex in sh.text_frame.paragraphs[0].runs[1:]:
+                            r_ex.text = ""
+                        for p_ex in sh.text_frame.paragraphs[1:]:
+                            p_ex.text = ""
+                    else:
+                        sh.text_frame.text = new_cov
+            continue
+
+        if idx not in enhanced_map:
+            for sh in t_shps:
+                for p in sh.text_frame.paragraphs:
+                    for r in p.runs:
+                        if r.text:
+                            r.text = _clean_xml_str(re.sub(r"\bContinued\.{2,}|Continued…", "Continued", r.text))
+            continue
+
+        up = enhanced_map[idx]
+        title_shp = t_shps[0]
+        if title_shp.text_frame.paragraphs and title_shp.text_frame.paragraphs[0].runs:
+            title_shp.text_frame.paragraphs[0].runs[0].text = up["title"]
+            for r_ex in title_shp.text_frame.paragraphs[0].runs[1:]:
+                r_ex.text = ""
+        else:
+            title_shp.text_frame.text = up["title"]
+
+        if len(t_shps) >= 2:
+            body_shp = max(t_shps[1:], key=lambda s: len(s.text_frame.text))
+            tf = body_shp.text_frame
+            bullets = up["bullets"]
+            if tf.paragraphs:
+                p0 = tf.paragraphs[0]
+                base_sz = p0.runs[0].font.size if (p0.runs and p0.runs[0].font.size) else Pt(15)
+                if p0.runs:
+                    p0.runs[0].text = f"• {bullets[0]}" if bullets else ""
+                    for r_ex in p0.runs[1:]:
+                        r_ex.text = ""
+                else:
+                    p0.text = f"• {bullets[0]}" if bullets else ""
+                for p_ex in tf.paragraphs[1:]:
+                    p_ex.text = ""
+                for b_txt in bullets[1:]:
+                    np = tf.add_paragraph()
+                    np.text = f"• {b_txt}"
+                    for nr in np.runs:
+                        nr.font.size = base_sz
+
+    # 4. Append an Intended Learning Outcomes & Key Takeaways Summary Slide before Thank You (or at end)
+    blank_layout = prs.slide_layouts[min(1, len(prs.slide_layouts) - 1)]
+    sum_sl = prs.slides.add_slide(blank_layout)
+    if sum_sl.shapes.title:
+        sum_sl.shapes.title.text = f"Intended Learning Outcomes & Key Takeaways — {clean_title}"
+    body_placeholders = [sh for sh in sum_sl.placeholders if sh.placeholder_format.idx != 0]
+    if body_placeholders:
+        btf = body_placeholders[0].text_frame
+        btf.text = f"• Analyze the core frameworks and strategic components of {clean_title}."
+        for extra_pt in [
+            f"• Evaluate operational trade-offs and real-world industry practices in {clean_subj}.",
+            f"• Apply structured decision-making models across {len(enhanced_map)} core unit dimensions.",
+            "• Check Your Progress: Compare key mechanisms covered across this module and synthesize practical applications.",
+        ]:
+            p_add = btf.add_paragraph()
+            p_add.text = extra_pt
+
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue()
