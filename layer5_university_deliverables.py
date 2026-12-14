@@ -189,48 +189,66 @@ def generate_deliverable_content(
     _sub_set_lower = {s.lower().rstrip(":").strip() for s in subtopics}
     _used_bullets_global = set()
 
+    def _norm_h(txt: str) -> str:
+        return re.sub(r"[^a-z0-9]+", " ", (txt or "").lower()).strip()
+
+    _sub_norm_set = {_norm_h(s) for s in subtopics if _norm_h(s)}
+
     def _bullets_for_subtopic(st_label: str) -> List[str]:
-        st_low = st_label.lower().rstrip(":").strip()
-        kw = [
-            w.lower() for w in re.findall(r"[A-Za-z]{4,}", st_label)
-            if w.lower() not in (
-                "design", "management", "overview", "introduction", "unit", "module",
-                "considerations", "stages", "defining", "strategies", "achieving",
-                "computation", "importance", "tools", "methods", "measuring", "improving"
-            )
+        st_norm = _norm_h(st_label)
+        st_tokens = [
+            w for w in st_norm.split()
+            if len(w) >= 4 and w not in ("and", "the", "for", "with", "into", "from", "unit", "module", "overview", "introduction")
         ]
         matched = []
         for idx_l, ln in enumerate(_clean_ms_lines):
-            ln_low = ln.lower().rstrip(":").strip()
-            # Skip Agenda/TOC entries (short lines without sentence-ending punctuation)
-            is_heading_match = (st_low in ln_low) or (kw and sum(1 for k in kw if k in ln_low) >= max(1, (len(kw) + 1) // 2))
-            if not is_heading_match:
+            ln_norm = _norm_h(ln)
+            if not ln_norm:
                 continue
-            # Ensure we are at a content section, not the Slide 2 Agenda list
-            lookahead = _clean_ms_lines[idx_l + 1 : idx_l + 10]
-            has_prose = any(len(c) >= 60 or c.endswith((".", "!", "?")) for c in lookahead if c.lower().rstrip(":").strip() not in _sub_set_lower)
-            if not has_prose:
+            # Match true section heading (exact or high token overlap on a heading-length line), skipping Slide 2 Agenda
+            is_exact = (st_norm == ln_norm) or (len(st_norm) >= 10 and st_norm in ln_norm and len(ln_norm) <= len(st_norm) + 25)
+            tok_hits = sum(1 for tk in st_tokens if tk in ln_norm.split()) if st_tokens else 0
+            is_tok_match = bool(st_tokens) and len(ln_norm) <= 95 and tok_hits >= max(2, len(st_tokens) - 1) and (tok_hits / len(st_tokens)) >= 0.65
+            if not (is_exact or is_tok_match):
+                continue
+
+            lookahead = _clean_ms_lines[idx_l + 1 : idx_l + 14]
+            # Skip Slide 2 Agenda where following lines are just the other subtopic titles
+            prose_cands = [
+                c for c in lookahead
+                if _norm_h(c) not in _sub_norm_set and (len(c) >= 65 or c.endswith((".", "!", "?")))
+            ]
+            if not prose_cands:
                 continue
 
             for cand in lookahead:
-                cand_low = cand.lower().rstrip(":").strip()
-                if cand_low in _sub_set_lower or cand_low == _clean_topic_bare or cand_low in ("introduction", "summary", "thank you"):
+                cand_norm = _norm_h(cand)
+                if not cand_norm or cand_norm in _sub_norm_set or cand_norm == _norm_h(_clean_topic_bare):
+                    if matched:
+                        break
                     continue
-                # Stop if we hit the next major subtopic heading
-                if any(sub_l in cand_low and len(cand_low) <= len(sub_l) + 6 for sub_l in _sub_set_lower if sub_l != st_low):
+                if cand_norm in ("introduction", "summary", "thank you"):
+                    if matched:
+                        break
+                    continue
+                # Stop when reaching the next major subtopic section heading
+                if any(
+                    sub_n != st_norm and len(sub_n) >= 10 and (cand_norm == sub_n or cand_norm.startswith(sub_n + " "))
+                    for sub_n in _sub_norm_set
+                ):
                     break
-                if len(cand) < 55 and not cand.endswith((".", "!", "?")):
+                if len(cand) < 50 and not cand.endswith((".", "!", "?")):
                     continue
                 sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cand) if len(s.strip()) > 35]
                 for s_item in sents:
-                    s_norm = s_item.lower().rstrip(":").strip()
-                    if s_norm in _sub_set_lower or s_norm in _used_bullets_global:
+                    s_n = _norm_h(s_item)
+                    if s_n in _sub_norm_set or s_n in _used_bullets_global:
                         continue
-                    if len(s_item) > 155:
-                        s_item = s_item[:152].rsplit(" ", 1)[0] + "..."
+                    if len(s_item) > 220:
+                        s_item = s_item[:217].rsplit(" ", 1)[0] + "."
                     if s_item not in matched:
                         matched.append(s_item)
-                        _used_bullets_global.add(s_norm)
+                        _used_bullets_global.add(s_n)
                     if len(matched) >= 4:
                         break
                 if len(matched) >= 4:
@@ -242,8 +260,8 @@ def generate_deliverable_content(
             return matched[:4]
         return [
             f"Core principles and operational scope of {st_label} in {subject_name}.",
-            f"Key frameworks, quantitative metrics, and strategic trade-offs in {st_label}.",
-            f"Practical implementation and performance impact within {topic_title}.",
+            f"Key frameworks, trade-offs, and implementation strategies for {st_label}.",
+            f"Practical industry application and measurable impact within {topic_title}.",
         ]
 
     fallback_slides = pptx_slide_blocks if len(pptx_slide_blocks) >= 2 else [
@@ -559,7 +577,7 @@ def populate_pptx_template(
 
     if summary_idx is not None and summary_bullets:
         sl_sum = prs.slides[summary_idx]
-        t_all = [sh for sh in sl_sum.shapes if sh.has_text_frame]
+        t_all = sorted([sh for sh in sl_sum.shapes if sh.has_text_frame], key=lambda s: (getattr(s, "top", 0), getattr(s, "left", 0)))
         if t_all:
             t0 = t_all[0]
             t0.text_frame.word_wrap = True
