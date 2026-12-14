@@ -987,8 +987,8 @@ def remediate_pptx_bytes(
         for bl in body_lines:
             parts = [s.strip() for s in re.split(r"(?<=[.!?])\s+", bl) if len(s.strip()) > 12]
             for pt_s in (parts or [bl]):
-                if len(pt_s) > 165:
-                    pt_s = pt_s[:162].rsplit(" ", 1)[0] + "..."
+                if len(pt_s) > 220:
+                    pt_s = pt_s[:217].rsplit(" ", 1)[0] + "."
                 bullets.append(pt_s)
         if not bullets:
             bullets = [
@@ -1026,15 +1026,30 @@ def remediate_pptx_bytes(
                         enhanced_map[k_int]["bullets"] = [_clean_xml_str(str(b)) for b in s_val["bullets"][:5] if str(b).strip()]
 
     # 3. Write enhanced content back into each slide while preserving template layout, fonts, and logos
+    has_existing_summary = False
     for idx, sl in enumerate(prs.slides):
-        t_shps = [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
+        t_shps = sorted(
+            [sh for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()],
+            key=lambda s: (getattr(s, "top", 0), getattr(s, "left", 0)),
+        )
         if not t_shps:
             continue
+        full_sl_txt = " ".join(sh.text_frame.text.strip() for sh in t_shps)
+        if re.search(r"\bsummary\b", full_sl_txt, re.I):
+            has_existing_summary = True
+
         if idx == 0:
             for sh in t_shps:
                 txt = sh.text_frame.text or ""
                 if "Course:" in txt or "Subject:" in txt or "Unit" in txt or "Module" in txt:
-                    new_cov = f"Course: {_clean_xml_str(program or 'MBA')}\nSubject: {clean_subj}\n{clean_title}"
+                    m_orig_subj = re.search(r"(?im)^Subject\s*:\s*(.+)$", txt)
+                    orig_subj_val = m_orig_subj.group(1).strip() if m_orig_subj else ""
+                    use_subj = (
+                        orig_subj_val
+                        if (orig_subj_val and (".ppt" in clean_subj.lower() or "chapter" in clean_subj.lower() or "unit " in clean_subj.lower()))
+                        else (clean_subj or orig_subj_val)
+                    )
+                    new_cov = f"Course: {_clean_xml_str(program or 'MBA')}\nSubject: {_clean_xml_str(use_subj)}\n{clean_title}"
                     if sh.text_frame.paragraphs and sh.text_frame.paragraphs[0].runs:
                         sh.text_frame.paragraphs[0].runs[0].text = new_cov
                         for r_ex in sh.text_frame.paragraphs[0].runs[1:]:
@@ -1045,7 +1060,10 @@ def remediate_pptx_bytes(
                         sh.text_frame.text = new_cov
             continue
 
-        if idx not in enhanced_map:
+        # Skip Agenda / TOC slide (Slide 2) and Thank You slide so existing design stays intact
+        is_agenda_slide = (idx == 1 and re.search(r"\bsummary\b", full_sl_txt, re.I) and len(full_sl_txt) < 350)
+        is_thank_you = bool(re.search(r"^\s*thank\s+you\s*$", full_sl_txt, re.I))
+        if idx not in enhanced_map or is_agenda_slide or is_thank_you:
             for sh in t_shps:
                 for p in sh.text_frame.paragraphs:
                     for r in p.runs:
@@ -1065,6 +1083,7 @@ def remediate_pptx_bytes(
         if len(t_shps) >= 2:
             body_shp = max(t_shps[1:], key=lambda s: len(s.text_frame.text))
             tf = body_shp.text_frame
+            tf.word_wrap = True
             bullets = up["bullets"]
             if tf.paragraphs:
                 p0 = tf.paragraphs[0]
@@ -1083,22 +1102,23 @@ def remediate_pptx_bytes(
                     for nr in np.runs:
                         nr.font.size = base_sz
 
-    # 4. Append an Intended Learning Outcomes & Key Takeaways Summary Slide before Thank You (or at end)
-    blank_layout = prs.slide_layouts[min(1, len(prs.slide_layouts) - 1)]
-    sum_sl = prs.slides.add_slide(blank_layout)
-    if sum_sl.shapes.title:
-        sum_sl.shapes.title.text = f"Intended Learning Outcomes & Key Takeaways — {clean_title}"
-    body_placeholders = [sh for sh in sum_sl.placeholders if sh.placeholder_format.idx != 0]
-    if body_placeholders:
-        btf = body_placeholders[0].text_frame
-        btf.text = f"• Analyze the core frameworks and strategic components of {clean_title}."
-        for extra_pt in [
-            f"• Evaluate operational trade-offs and real-world industry practices in {clean_subj}.",
-            f"• Apply structured decision-making models across {len(enhanced_map)} core unit dimensions.",
-            "• Check Your Progress: Compare key mechanisms covered across this module and synthesize practical applications.",
-        ]:
-            p_add = btf.add_paragraph()
-            p_add.text = extra_pt
+    # 4. Only add a Summary slide if the deck does NOT already have one (never append after Thank You)
+    if not has_existing_summary:
+        blank_layout = prs.slide_layouts[min(1, len(prs.slide_layouts) - 1)]
+        sum_sl = prs.slides.add_slide(blank_layout)
+        if sum_sl.shapes.title:
+            sum_sl.shapes.title.text = f"Intended Learning Outcomes & Key Takeaways — {clean_title}"
+        body_placeholders = [sh for sh in sum_sl.placeholders if sh.placeholder_format.idx != 0]
+        if body_placeholders:
+            btf = body_placeholders[0].text_frame
+            btf.text = f"• Analyze the core frameworks and strategic components of {clean_title}."
+            for extra_pt in [
+                f"• Evaluate operational trade-offs and real-world industry practices in {clean_subj}.",
+                f"• Apply structured decision-making models across {len(enhanced_map)} core unit dimensions.",
+                "• Check Your Progress: Compare key mechanisms covered across this module and synthesize practical applications.",
+            ]:
+                p_add = btf.add_paragraph()
+                p_add.text = extra_pt
 
     buf = io.BytesIO()
     prs.save(buf)
