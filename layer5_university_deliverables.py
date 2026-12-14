@@ -190,7 +190,9 @@ def generate_deliverable_content(
     _used_bullets_global = set()
 
     def _norm_h(txt: str) -> str:
-        return re.sub(r"[^a-z0-9]+", " ", (txt or "").lower()).strip()
+        t = re.sub(r"^[\s•\-\*\d\.\)]+", "", (txt or "").lower())
+        t = re.sub(r"is(ation|ing|ed|e)\b", r"iz\1", t)
+        return re.sub(r"[^a-z0-9]+", " ", t).strip()
 
     _sub_norm_set = {_norm_h(s) for s in subtopics if _norm_h(s)}
 
@@ -275,6 +277,30 @@ def generate_deliverable_content(
         ],
     ]
 
+    _real_sum_bullets = []
+    for _si, _sln in enumerate(_clean_ms_lines):
+        _sln_c = re.sub(r"^[\s•\-\*]+", "", _sln).strip()
+        if re.match(r"^summary\b[:\s]*$", _sln_c, re.I) or _sln_c.lower().startswith("summary:"):
+            _after_s = [_sln_c.split(":", 1)[1].strip()] if ":" in _sln_c and len(_sln_c.split(":", 1)[1].strip()) > 30 else []
+            _after_s.extend(_clean_ms_lines[_si + 1 : _si + 12])
+            for _sc in _after_s:
+                _sc_c = re.sub(r"^[\s•\-\*]+", "", _sc).strip()
+                if _sc_c.lower() in ("thank you", "references"):
+                    break
+                for _ss in re.split(r"(?<=[.!?])\s+", _sc_c):
+                    _ss = _ss.strip()
+                    if len(_ss) > 35 and _ss not in _real_sum_bullets:
+                        _real_sum_bullets.append(_ss[:220])
+                    if len(_real_sum_bullets) >= 5:
+                        break
+                if len(_real_sum_bullets) >= 5:
+                    break
+            if len(_real_sum_bullets) >= 2:
+                break
+    _final_sum_b = _real_sum_bullets if len(_real_sum_bullets) >= 2 else [
+        s["bullets"][0] for s in fallback_slides[1:] if s.get("bullets")
+    ][:5]
+
     if tag == "SLM":
         fallback = {
             "pairs": [
@@ -291,7 +317,7 @@ def generate_deliverable_content(
                 for i, st_name in enumerate(subtopics, start=1)
             ],
             "slides": fallback_slides,
-            "summary_bullets": fallback_slides[-1]["bullets"],
+            "summary_bullets": _final_sum_b or fallback_slides[-1].get("bullets", []),
         }
     elif tag == "Misconceptions":
         fallback = {
@@ -304,7 +330,7 @@ def generate_deliverable_content(
                 for st_name in subtopics
             ],
             "slides": fallback_slides,
-            "summary_bullets": fallback_slides[-1]["bullets"],
+            "summary_bullets": _final_sum_b or fallback_slides[-1].get("bullets", []),
         }
     else:
         fallback = {
@@ -317,7 +343,7 @@ def generate_deliverable_content(
                 for st_name in subtopics
             ],
             "slides": fallback_slides,
-            "summary_bullets": fallback_slides[-1]["bullets"],
+            "summary_bullets": _final_sum_b or fallback_slides[-1].get("bullets", []),
         }
 
     if ai_provider and not ai_provider.startswith("Deterministic") and api_keys:
@@ -557,7 +583,7 @@ def populate_pptx_template(
             body_shp = max(other_tf_shapes, key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
             body_shp.text_frame.word_wrap = True
             tf = body_shp.text_frame
-            bullets = item.get("bullets") or []
+            bullets = [re.sub(r"^[\s•\-\*]+", "", str(b)).strip() for b in (item.get("bullets") or []) if str(b).strip()]
             if tf.paragraphs:
                 p0 = tf.paragraphs[0]
                 if p0.runs:
@@ -588,9 +614,14 @@ def populate_pptx_template(
                     r_ex.text = ""
             else:
                 t0.text_frame.text = sum_hdr
+        _clean_sum_items = [re.sub(r"^[\s•\-\*]+", "", str(b)).strip() for b in summary_bullets if str(b).strip()]
         if len(t_all) >= 2:
             body_s = max(t_all[1:], key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
-            body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in summary_bullets)
+        else:
+            from pptx.util import Inches
+            body_s = sl_sum.shapes.add_textbox(Inches(0.85), Inches(2.15), Inches(11.6), Inches(4.5))
+        body_s.text_frame.word_wrap = True
+        body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in _clean_sum_items)
 
     # Remove unused extra template slides in reverse order so no leftover sample slides remain
     for del_idx in sorted(set(unused_slide_indices + summary_indices[1:]), reverse=True):
@@ -994,6 +1025,9 @@ def remediate_pptx_bytes(
                 if len(pt_s) > 220:
                     pt_s = pt_s[:217].rsplit(" ", 1)[0] + "."
                 bullets.append(pt_s)
+        bullets = bullets[:5]
+        while len(bullets) > 1 and bullets[-1].rstrip().endswith(":"):
+            bullets.pop()
         if not bullets:
             bullets = [
                 f"Core conceptual scope and analytical framework of {raw_head}.",
@@ -1001,7 +1035,7 @@ def remediate_pptx_bytes(
             ]
         enhanced_map[idx] = {
             "title": raw_head or clean_title,
-            "bullets": bullets[:5],
+            "bullets": bullets,
         }
 
     if ai_provider and not ai_provider.startswith("Deterministic") and api_keys and enhanced_map:
