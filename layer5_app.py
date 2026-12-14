@@ -830,7 +830,33 @@ with tab_batch:
                                                     history_entry=hist_line,
                                                     write_history_header=(write_hist_hdr and step_i == 1),
                                                 )
-                                                batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl, "Updated Manuscript Link": drv_url})
+                                                _extra_pptx_links = {}
+                                                if _univ_tpl_registry:
+                                                    _extra_pptx_links = run_university_deliverables_for_row(
+                                                        drive_svc=drive_svc,
+                                                        sheets_svc=sheets_svc,
+                                                        spreadsheet_id=tracker_id,
+                                                        tab_name=selected_tab,
+                                                        header_row_1idx=hdr_row_1idx,
+                                                        data_row_1idx=s_row,
+                                                        headers_list=None,
+                                                        university_name=item.get("_univ", item.get("University", "")),
+                                                        program_name=item.get("_prog", item.get("Program", "")),
+                                                        subject_name=subj,
+                                                        topic_title=topic,
+                                                        orig_filename=out_name,
+                                                        updated_manuscript_bytes=final_bytes,
+                                                        target_folder_id=target_folder_id,
+                                                        hierarchy=hierarchy,
+                                                        cycle_num=cyc_n,
+                                                        ts_str=ts,
+                                                        ai_provider=ai_provider,
+                                                        api_keys=api_keys,
+                                                        template_registry=_univ_tpl_registry,
+                                                        target_deliverable_type=_row_deliv_type,
+                                                    )
+                                                _deliv_tag = f" | Deliverables: {', '.join(_extra_pptx_links.keys())}" if _extra_pptx_links else ""
+                                                batch_logs.append({"Sheet Row": s_row, "Subject": subj, "Topic / Unit": topic, "Status": st_lbl + _deliv_tag, "Updated Manuscript Link": drv_url})
                                                 continue
 
                                             if ai_provider.startswith("Deterministic"):
@@ -877,7 +903,7 @@ with tab_batch:
                                             history_entry=hist_line,
                                             write_history_header=(write_hist_hdr and step_i == 1),
                                         )
-                                        if _univ_tpl_registry and ext_out == ".docx":
+                                        if _univ_tpl_registry and ext_out in (".docx", ".pptx"):
                                             _extra_links = run_university_deliverables_for_row(
                                                 drive_svc=drive_svc,
                                                 sheets_svc=sheets_svc,
