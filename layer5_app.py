@@ -688,7 +688,7 @@ with tab_batch:
                                             b_io = io.BytesIO()
                                             wb.save(b_io)
                                             final_bytes = b_io.getvalue()
-                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}.xlsx"
+                                            out_name = f"updated_{sanitize_drive_name(re.sub(r"^updated_", "", os.path.splitext(os.path.basename((m_fname or topic or "Manuscript").strip()))[0], flags=re.I), "Manuscript")}.xlsx"
                                             mime_t = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                                             edits_cnt = sum(stats.get(k, 0) for k in ("headers_fixed", "keys_normalized", "metadata_realigned", "duplicates_removed", "banners_stripped", "stems_diversified"))
                                             st_lbl = f"Remediated v{cyc_n} ({edits_cnt} fixes | R1={r1_parsed.get('overall_score', '')})"
@@ -809,7 +809,7 @@ with tab_batch:
                                                     ai_provider=ai_provider,
                                                     api_keys=api_keys,
                                                 )
-                                                out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}.pptx"
+                                                out_name = f"updated_{sanitize_drive_name(re.sub(r"^updated_", "", os.path.splitext(os.path.basename((m_fname or topic or "Manuscript").strip()))[0], flags=re.I), "Manuscript")}.pptx"
                                                 mime_t = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
                                                 st_lbl = f"PPT Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
                                                 drv_url = upload_to_drive_hierarchy(drive_svc, target_folder_id, hierarchy, out_name, final_bytes, mime_t)
@@ -844,7 +844,7 @@ with tab_batch:
                                                         program_name=item.get("_prog", item.get("Program", "")),
                                                         subject_name=subj,
                                                         topic_title=topic,
-                                                        orig_filename=out_name,
+                                                        orig_filename=m_fname,
                                                         updated_manuscript_bytes=final_bytes,
                                                         target_folder_id=target_folder_id,
                                                         hierarchy=hierarchy,
@@ -878,7 +878,7 @@ with tab_batch:
                                                 final_bytes, ext_out, mime_t = bytes(_bld_res), ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                                             else:
                                                 final_bytes, ext_out, mime_t = _bld_res[0], _bld_res[1], _bld_res[2]
-                                            out_name = f"Updated_{sanitize_drive_name(subj)}_{sanitize_drive_name(os.path.splitext(topic.strip())[0])}_v{cyc_n}_{ts}{ext_out}"
+                                            out_name = f"updated_{sanitize_drive_name(re.sub(r"^updated_", "", os.path.splitext(os.path.basename((m_fname or topic or "Manuscript").strip()))[0], flags=re.I), "Manuscript")}{ext_out}"
                                             st_lbl = f"Remediated v{cyc_n} (R1={r1_parsed.get('overall_score', '')})"
 
                                         zf.writestr(out_name, final_bytes)
@@ -988,7 +988,7 @@ with tab_mcq:
             wb.save(out_b)
             cleaned_bytes = out_b.getvalue()
 
-        out_fname = "Updated_" + (mcq_name if mcq_name.lower().endswith(".xlsx") else mcq_name + ".xlsx")
+        out_fname = "updated_" + (mcq_name if mcq_name.lower().endswith(".xlsx") else mcq_name + ".xlsx")
         st.success("Updated workbook ready with Audit_Change_Log & L4_Report_v1_Baseline! Re-upload into Layer-4 to verify Report v2.")
         st.download_button(f"Download {out_fname}", data=cleaned_bytes, file_name=out_fname, mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", type="primary", use_container_width=True)
         if drive_svc and target_folder_id:
@@ -1050,7 +1050,7 @@ with tab_slm:
                 else:
                     upd_bytes, ext_o, mime_o = _bld_res2[0], _bld_res2[1], _bld_res2[2]
                 safe_n = sanitize_drive_name(slm_title, "Unit")
-                fn_out = f"Updated_{safe_n}{ext_o}"
+                fn_out = f"updated_{sanitize_drive_name(os.path.splitext(os.path.basename((man_name or slm_title or 'Manuscript').strip()))[0], 'Manuscript')}{ext_o}"
                 st.download_button(f"Download {fn_out}", data=upd_bytes, file_name=fn_out, mime=mime_o, type="primary", use_container_width=True)
                 if drive_svc and target_folder_id:
                     lnk = upload_file_to_drive(drive_svc, target_folder_id, fn_out, upd_bytes, mime_o)

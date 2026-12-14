@@ -873,7 +873,11 @@ def run_university_deliverables_for_row(
             out_ext = ".docx"
             out_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-        out_fname = f"{tag}_{safe_subj}_{safe_top}_v{cycle_num}_{ts_str}{out_ext}"
+        _orig_base = os.path.splitext(os.path.basename((orig_filename or topic_title or "Manuscript").strip()))[0]
+        _orig_base = re.sub(r"^updated_", "", _orig_base, flags=re.I).strip() or "Manuscript"
+        _safe_orig_stem = sanitize_drive_name(_orig_base, "Manuscript")
+        _tag_prefix = f"{tag}_" if (len(matched_templates) > 1 and str(tag).upper() not in ("PPT", "PPTX")) else ""
+        out_fname = f"Deliverable_{_tag_prefix}{_safe_orig_stem}{out_ext}"
         drv_url = upload_to_drive_hierarchy(
             drive_svc, target_folder_id, hierarchy, out_fname, out_bytes, out_mime
         )
