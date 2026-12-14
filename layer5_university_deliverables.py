@@ -186,30 +186,64 @@ def generate_deliverable_content(
         if len(ln) > 25 and not ln.lower().startswith(("course:", "subject:", "program:"))
     ]
 
+    _sub_set_lower = {s.lower().rstrip(":").strip() for s in subtopics}
+    _used_bullets_global = set()
+
     def _bullets_for_subtopic(st_label: str) -> List[str]:
-        kw = [w.lower() for w in re.findall(r"[A-Za-z]{4,}", st_label) if w.lower() not in ("design", "management", "overview", "introduction", "unit", "module")]
+        st_low = st_label.lower().rstrip(":").strip()
+        kw = [
+            w.lower() for w in re.findall(r"[A-Za-z]{4,}", st_label)
+            if w.lower() not in (
+                "design", "management", "overview", "introduction", "unit", "module",
+                "considerations", "stages", "defining", "strategies", "achieving",
+                "computation", "importance", "tools", "methods", "measuring", "improving"
+            )
+        ]
         matched = []
         for idx_l, ln in enumerate(_clean_ms_lines):
-            if st_label.lower() in ln.lower() or (kw and sum(1 for k in kw if k in ln.lower()) >= max(1, len(kw) // 2)):
-                for cand in _clean_ms_lines[idx_l + 1 : idx_l + 6]:
-                    if cand.lower() == st_label.lower() or cand.lower() == _clean_topic_bare:
+            ln_low = ln.lower().rstrip(":").strip()
+            # Skip Agenda/TOC entries (short lines without sentence-ending punctuation)
+            is_heading_match = (st_low in ln_low) or (kw and sum(1 for k in kw if k in ln_low) >= max(1, (len(kw) + 1) // 2))
+            if not is_heading_match:
+                continue
+            # Ensure we are at a content section, not the Slide 2 Agenda list
+            lookahead = _clean_ms_lines[idx_l + 1 : idx_l + 10]
+            has_prose = any(len(c) >= 60 or c.endswith((".", "!", "?")) for c in lookahead if c.lower().rstrip(":").strip() not in _sub_set_lower)
+            if not has_prose:
+                continue
+
+            for cand in lookahead:
+                cand_low = cand.lower().rstrip(":").strip()
+                if cand_low in _sub_set_lower or cand_low == _clean_topic_bare or cand_low in ("introduction", "summary", "thank you"):
+                    continue
+                # Stop if we hit the next major subtopic heading
+                if any(sub_l in cand_low and len(cand_low) <= len(sub_l) + 6 for sub_l in _sub_set_lower if sub_l != st_low):
+                    break
+                if len(cand) < 55 and not cand.endswith((".", "!", "?")):
+                    continue
+                sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cand) if len(s.strip()) > 35]
+                for s_item in sents:
+                    s_norm = s_item.lower().rstrip(":").strip()
+                    if s_norm in _sub_set_lower or s_norm in _used_bullets_global:
                         continue
-                    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", cand) if len(s.strip()) > 20]
-                    for s_item in (sents or [cand]):
-                        if len(s_item) > 165:
-                            s_item = s_item[:162].rsplit(" ", 1)[0] + "..."
-                        if s_item not in matched:
-                            matched.append(s_item)
-                        if len(matched) >= 4:
-                            break
+                    if len(s_item) > 155:
+                        s_item = s_item[:152].rsplit(" ", 1)[0] + "..."
+                    if s_item not in matched:
+                        matched.append(s_item)
+                        _used_bullets_global.add(s_norm)
+                    if len(matched) >= 4:
+                        break
                 if len(matched) >= 4:
                     break
+            if len(matched) >= 2:
+                break
+
         if len(matched) >= 2:
             return matched[:4]
         return [
-            f"Core principles and strategic role of {st_label} in {subject_name}.",
-            f"Key operational trade-offs, design parameters, and implementation frameworks for {st_label}.",
-            f"Practical enterprise application and performance metrics within {topic_title}.",
+            f"Core principles and operational scope of {st_label} in {subject_name}.",
+            f"Key frameworks, quantitative metrics, and strategic trade-offs in {st_label}.",
+            f"Practical implementation and performance impact within {topic_title}.",
         ]
 
     fallback_slides = pptx_slide_blocks if len(pptx_slide_blocks) >= 2 else [
@@ -526,6 +560,16 @@ def populate_pptx_template(
     if summary_idx is not None and summary_bullets:
         sl_sum = prs.slides[summary_idx]
         t_all = [sh for sh in sl_sum.shapes if sh.has_text_frame]
+        if t_all:
+            t0 = t_all[0]
+            t0.text_frame.word_wrap = True
+            sum_hdr = f"Key Takeaways — {_clean_xml_str(module_lbl)}"
+            if t0.text_frame.paragraphs and t0.text_frame.paragraphs[0].runs:
+                t0.text_frame.paragraphs[0].runs[0].text = sum_hdr
+                for r_ex in t0.text_frame.paragraphs[0].runs[1:]:
+                    r_ex.text = ""
+            else:
+                t0.text_frame.text = sum_hdr
         if len(t_all) >= 2:
             body_s = max(t_all[1:], key=lambda s: (getattr(s, "width", 0) * getattr(s, "height", 0)))
             body_s.text_frame.text = "\n".join(f"• {_clean_xml_str(b)}" for b in summary_bullets)
