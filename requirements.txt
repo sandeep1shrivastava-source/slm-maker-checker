@@ -10,4 +10,5 @@ google-auth-oauthlib
 google-auth-httplib2
 
 python-pptx
-google-genai 
+google-genai
+plotly

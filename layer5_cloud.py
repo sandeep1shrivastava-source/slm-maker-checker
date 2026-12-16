@@ -229,6 +229,11 @@ def _resolve_provider_key(api_keys: dict, names: tuple[str, ...]) -> str:
 def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload):
     """Multi-provider AI router with st.secrets auto-resolution, Pro-first routing, and error reporting."""
     if provider.startswith("Deterministic"):
+        try:
+            from layer5_telemetry import record_token_usage
+            record_token_usage(provider, api_keys, prompt_chars=len(prompt or ""))
+        except Exception:
+            pass
         return fallback_payload
     gem_key = _resolve_provider_key(api_keys, ("gemini", "GEMINI_API_KEY", "GOOGLE_API_KEY"))
     oai_key = _resolve_provider_key(api_keys, ("openai", "OPENAI_API_KEY"))
@@ -248,7 +253,19 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
                 resp.raise_for_status()
                 if not (resp.text or "").strip():
                     raise RuntimeError("Gemini returned empty HTTP 200 body")
-                txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                _rj = resp.json()
+                try:
+                    from layer5_telemetry import record_token_usage
+                    _um = _rj.get("usageMetadata") or {}
+                    record_token_usage(
+                        provider, api_keys, model_id=model_id,
+                        input_tokens=_um.get("promptTokenCount", 0),
+                        output_tokens=_um.get("candidatesTokenCount", 0),
+                        cached_tokens=_um.get("cachedContentTokenCount", 0),
+                    )
+                except Exception:
+                    pass
+                txt = _rj["candidates"][0]["content"]["parts"][0]["text"]
                 return _parse_json_lenient(txt)
             elif provider.startswith("OpenAI"):
                 if not oai_key:
@@ -263,7 +280,18 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
                 resp.raise_for_status()
                 if not (resp.text or "").strip():
                     raise RuntimeError("OpenAI returned empty HTTP 200 body")
-                txt = resp.json()["choices"][0]["message"]["content"]
+                _rj = resp.json()
+                try:
+                    from layer5_telemetry import record_token_usage
+                    _um = _rj.get("usage") or {}
+                    record_token_usage(
+                        provider, api_keys, model_id=model_id,
+                        input_tokens=_um.get("prompt_tokens", 0),
+                        output_tokens=_um.get("completion_tokens", 0),
+                    )
+                except Exception:
+                    pass
+                txt = _rj["choices"][0]["message"]["content"]
                 return _parse_json_lenient(txt)
             elif provider.startswith("Anthropic"):
                 if not ant_key:
@@ -278,7 +306,18 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
                 resp.raise_for_status()
                 if not (resp.text or "").strip():
                     raise RuntimeError("Anthropic returned empty HTTP 200 body")
-                txt = resp.json()["content"][0]["text"]
+                _rj = resp.json()
+                try:
+                    from layer5_telemetry import record_token_usage
+                    _um = _rj.get("usage") or {}
+                    record_token_usage(
+                        provider, api_keys, model_id=model_id,
+                        input_tokens=_um.get("input_tokens", 0),
+                        output_tokens=_um.get("output_tokens", 0),
+                    )
+                except Exception:
+                    pass
+                txt = _rj["content"][0]["text"]
                 return _parse_json_lenient(txt)
         except Exception as _e:
             last_err = _e

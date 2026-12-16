@@ -553,6 +553,13 @@ with tab_batch:
                                     s_row = item["Sheet Row"]
                                     subj = item["Subject"]
                                     topic = item["Topic / Unit"]
+                                    st.session_state["l5_sheets_svc"] = sheets_svc
+                                    st.session_state["l5_tracker_id"] = tracker_id
+                                    st.session_state["l5_active_subject"] = f"{subj} — {topic}"
+                                    st.session_state["l5_active_exec_mode"] = (
+                                        "Updated Manuscript Only" if batch_exec_mode.startswith("Updated Manuscript Only")
+                                        else ("Deliverables Only" if batch_exec_mode.startswith("Deliverables Only") else "Combined")
+                                    )
                                     try:
                                         m_bytes, m_fname = download_drive_file_bytes(drive_svc, extract_drive_id(item["_ms_url"]))
                                         r_bytes, r_fname = download_drive_file_bytes(drive_svc, extract_drive_id(item["_rep_url"]))
@@ -823,6 +830,11 @@ with tab_batch:
 
                                             if ai_provider.startswith("Deterministic"):
                                                 pl = fb
+                                                try:
+                                                    from layer5_telemetry import record_token_usage
+                                                    record_token_usage(ai_provider, api_keys, prompt_chars=len(ch_txt or ""))
+                                                except Exception:
+                                                    pass
                                             else:
                                                 pr = build_surgical_fixit_prompt(topic, subj, ch_txt[:14000], r1_parsed)
                                                 import time as _t; _t.sleep(2.5)
@@ -1238,4 +1250,11 @@ if __name__ == "__main__":
     except Exception:
         pass
 
-
+try:
+    from layer5_telemetry import render_token_analytics_panel
+    render_token_analytics_panel(
+        sheets_svc=st.session_state.get("l5_sheets_svc"),
+        tracker_id=st.session_state.get("l5_tracker_id", ""),
+    )
+except Exception as _tel_err:
+    st.warning(f"Telemetry panel notice: {_tel_err}")
