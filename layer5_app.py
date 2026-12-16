@@ -491,12 +491,13 @@ with tab_batch:
 
                         st.checkbox("Source from Clean Original Manuscripts (recommended to bypass any prior corrupted _v1_ files)", value=True, key="l5_force_orig")
                         batch_exec_mode = st.radio(
-                            "Batch Execution Mode",
+                            "Batch Execution Mode (Split to Save Tokens)",
                             options=[
-                                "Full Pipeline: Remediate Manuscript + Generate University Templates",
-                                "Templates Only: Generate University Deliverables from Existing Updated Manuscript",
+                                "Updated Manuscript Only (Remediate Source File Only — Zero Deliverable Tokens)",
+                                "Deliverables Only (Generate University Templates Only)",
+                                "Combined: Updated Manuscript + University Deliverables",
                             ],
-                            horizontal=True,
+                            horizontal=False,
                             key="l5_batch_exec_mode",
                         )
                         if st.button(f"Run Batch Layer-5 Remediation on {len(selected_rows)} Selected Row(s)", type="primary", use_container_width=True, disabled=not (selected_rows and target_folder_id)):
@@ -536,11 +537,17 @@ with tab_batch:
                             batch_logs = []
                             zip_buf = io.BytesIO()
                             with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-                                _repo_fid = extract_drive_id(univ_repo_folder_url)
+                                _run_manuscript = not batch_exec_mode.startswith("Deliverables Only")
+                                _run_deliverables = not batch_exec_mode.startswith("Updated Manuscript Only")
+                                _repo_fid = extract_drive_id(univ_repo_folder_url) if _run_deliverables else ""
                                 _univ_tpl_registry = (
-                                    load_university_templates_from_drive_folder(drive_svc, _repo_fid)
-                                    if _repo_fid
-                                    else load_university_template_registry(sheets_svc, tracker_id)
+                                    (
+                                        load_university_templates_from_drive_folder(drive_svc, _repo_fid)
+                                        if _repo_fid
+                                        else load_university_template_registry(sheets_svc, tracker_id)
+                                    )
+                                    if _run_deliverables
+                                    else {}
                                 )
                                 for step_i, item in enumerate(selected_rows, start=1):
                                     s_row = item["Sheet Row"]
@@ -696,7 +703,7 @@ with tab_batch:
                                             ch_txt = extract_manuscript_text(m_bytes, m_fname)
                                             topic = resolve_clean_unit_title(topic, ch_txt, m_fname)
                                             fb = build_deterministic_remediation_payload(topic, subj, ch_txt, r1_parsed)
-                                            _is_templates_only = batch_exec_mode.startswith("Templates Only")
+                                            _is_templates_only = not _run_manuscript
                                             if _is_templates_only:
                                                 if not _univ_tpl_registry:
                                                     raise ValueError("Paste a University Format Repository Folder URL in the left sidebar to run Templates-Only mode.")
@@ -786,7 +793,7 @@ with tab_batch:
                                                     write_history_header=(write_hist_hdr and step_i == 1),
                                                 )
                                                 _extra_pptx_links = {}
-                                                if _univ_tpl_registry:
+                                                if _run_deliverables and _univ_tpl_registry:
                                                     _extra_pptx_links = run_university_deliverables_for_row(
                                                         drive_svc=drive_svc,
                                                         sheets_svc=sheets_svc,
@@ -858,7 +865,7 @@ with tab_batch:
                                             history_entry=hist_line,
                                             write_history_header=(write_hist_hdr and step_i == 1),
                                         )
-                                        if _univ_tpl_registry and ext_out in (".docx", ".pptx"):
+                                        if _run_deliverables and _univ_tpl_registry and ext_out in (".docx", ".pptx"):
                                             _extra_links = run_university_deliverables_for_row(
                                                 drive_svc=drive_svc,
                                                 sheets_svc=sheets_svc,
