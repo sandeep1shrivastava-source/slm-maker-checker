@@ -1753,7 +1753,22 @@ def call_gemini_rest(api_key: str, model_id: str, system_instruction: str, user_
     resp = requests.post(url, json=payload, timeout=150)
     if resp.status_code != 200:
         raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
-    raw_text = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+    _rj = resp.json()
+    try:
+        from layer5_telemetry import record_token_usage
+        _um = _rj.get("usageMetadata") or {}
+        record_token_usage(
+            "Google Gemini",
+            {"gemini": api_key},
+            model_id=model_id,
+            input_tokens=_um.get("promptTokenCount", 0),
+            output_tokens=_um.get("candidatesTokenCount", 0),
+            cached_tokens=_um.get("cachedContentTokenCount", 0),
+            exec_mode="Layer-4 QA Audit",
+        )
+    except Exception:
+        pass
+    raw_text = _rj["candidates"][0]["content"]["parts"][0]["text"]
     return extract_json_object(raw_text)
 
 
@@ -1775,7 +1790,21 @@ def call_openai_rest(api_key: str, model_id: str, system_instruction: str, user_
     resp = requests.post(url, headers=headers, json=payload, timeout=150)
     if resp.status_code != 200:
         raise RuntimeError(f"OpenAI HTTP {resp.status_code}: {resp.text[:250]}")
-    raw_text = resp.json()["choices"][0]["message"]["content"]
+    _rj = resp.json()
+    try:
+        from layer5_telemetry import record_token_usage
+        _um = _rj.get("usage") or {}
+        record_token_usage(
+            "OpenAI (ChatGPT)",
+            {"openai": api_key},
+            model_id=model_id,
+            input_tokens=_um.get("prompt_tokens", 0),
+            output_tokens=_um.get("completion_tokens", 0),
+            exec_mode="Layer-4 QA Audit",
+        )
+    except Exception:
+        pass
+    raw_text = _rj["choices"][0]["message"]["content"]
     return extract_json_object(raw_text)
 
 
@@ -1798,7 +1827,21 @@ def call_anthropic_rest(api_key: str, model_id: str, system_instruction: str, us
     resp = requests.post(url, headers=headers, json=payload, timeout=150)
     if resp.status_code != 200:
         raise RuntimeError(f"Anthropic HTTP {resp.status_code}: {resp.text[:250]}")
-    content_blocks = resp.json().get("content", [])
+    _rj = resp.json()
+    try:
+        from layer5_telemetry import record_token_usage
+        _um = _rj.get("usage") or {}
+        record_token_usage(
+            "Anthropic (Claude)",
+            {"anthropic": api_key},
+            model_id=model_id,
+            input_tokens=_um.get("input_tokens", 0),
+            output_tokens=_um.get("output_tokens", 0),
+            exec_mode="Layer-4 QA Audit",
+        )
+    except Exception:
+        pass
+    content_blocks = _rj.get("content", [])
     raw_text = "".join(b.get("text", "") for b in content_blocks if b.get("type") == "text")
     return extract_json_object(raw_text)
 
@@ -1894,8 +1937,21 @@ def run_multi_provider_layer3_audit(
     else:
         precheck = run_text_forensic_precheck(manuscript_text, doc_type=fmt_upper, min_cv=cv_gate)
 
+    st.session_state["l5_active_subject"] = title or "Layer-4 Document"
+    st.session_state["l5_active_exec_mode"] = "Layer-4 QA Audit"
     key_pool = _collect_key_pool(api_key)
     if provider.startswith("Deterministic") or not key_pool:
+        try:
+            from layer5_telemetry import record_token_usage
+            record_token_usage(
+                "Deterministic Offline",
+                {},
+                prompt_chars=len(manuscript_text or "") + len(syllabus_text or ""),
+                exec_mode="Layer-4 QA Audit",
+                subject=title or "Layer-4 Document",
+            )
+        except Exception:
+            pass
         note = "" if provider.startswith("Deterministic") else f"No API key supplied for {provider}; ran deterministic fallback"
         return build_deterministic_fallback_report(
             title, fmt, mcq_stats, ai_cv, bool(syllabus_text.strip()), note, precheck=precheck, manuscript_text=manuscript_text, syllabus_text=syllabus_text, docx_bytes=docx_bytes
@@ -3430,6 +3486,17 @@ def main():
             file_name=f"Updated_{sanitize_drive_name(tracker['name'])}.xlsx",
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+
+
+    st.markdown("---")
+    try:
+        from layer5_telemetry import render_token_analytics_panel
+        render_token_analytics_panel(
+            sheets_svc=st.session_state.get("l5_sheets_svc"),
+            tracker_id=st.session_state.get("l5_tracker_id", ""),
+        )
+    except Exception as _tel_err:
+        st.warning(f"Telemetry panel notice: {_tel_err}")
 
 
 if __name__ == "__main__":
