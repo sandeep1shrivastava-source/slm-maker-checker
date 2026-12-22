@@ -163,6 +163,8 @@ if not st.session_state.get("_stage0_rendered_in_current_script_run", False):
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     key="auditor_app_s0_dl_v3",
                 )
+
+        _render_stage0_batch_ui_auditor()
         st.markdown("---")
 
 st.title("Zero-Key Deterministic SLM Pre-Audit and Remediation Gate")
@@ -407,4 +409,3 @@ def _render_stage0_batch_ui_auditor():
                 key="auditor_s0_batch_dl",
             )
 
-_render_stage0_batch_ui_auditor()

@@ -570,6 +570,8 @@ if not st.session_state.get("_stage0_rendered_in_current_script_run", False):
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     key="layer3_doc_auditor_s0_dl_v3",
                 )
+
+        _render_stage0_batch_ui_l3()
         st.markdown("---")
 
 if not require_team_auth():
@@ -3567,4 +3569,3 @@ def _render_stage0_batch_ui_l3():
                 key="l3_s0_batch_dl",
             )
 
-_render_stage0_batch_ui_l3()
