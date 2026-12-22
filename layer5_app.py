@@ -251,8 +251,10 @@ def _render_stage0_batch_ui_l5():
                 key="l5_s0_batch_dl",
             )
 
-        _render_stage0_batch_ui_l5()
         st.markdown("---")
+
+
+_render_stage0_batch_ui_l5()
 
 if not require_team_auth():
     st.stop()

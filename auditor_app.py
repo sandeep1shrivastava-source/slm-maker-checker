@@ -212,8 +212,10 @@ def _render_stage0_batch_ui_auditor():
                 key="auditor_s0_batch_dl",
             )
 
-        _render_stage0_batch_ui_auditor()
         st.markdown("---")
+
+
+_render_stage0_batch_ui_auditor()
 
 st.title("Zero-Key Deterministic SLM Pre-Audit and Remediation Gate")
 st.caption("Offline 12-Parameter UGC Rubric Audit and Original-vs-Updated Diff Verification (No API Keys Required)")

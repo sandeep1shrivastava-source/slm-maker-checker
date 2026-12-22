@@ -619,8 +619,10 @@ def _render_stage0_batch_ui_l3():
                 key="l3_s0_batch_dl",
             )
 
-        _render_stage0_batch_ui_l3()
         st.markdown("---")
+
+
+_render_stage0_batch_ui_l3()
 
 if not require_team_auth():
     st.stop()
