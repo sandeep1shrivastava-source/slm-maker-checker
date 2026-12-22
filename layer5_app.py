@@ -1258,3 +1258,53 @@ try:
     )
 except Exception as _tel_err:
     st.warning(f"Telemetry panel notice: {_tel_err}")
+
+
+# === STAGE 0 BATCH MULTI-FILE UI (AUTO-PATCH) ===
+def _render_stage0_batch_ui_l5():
+    import streamlit as _st
+    try:
+        import layer0_structure_verifier as _l0_b
+    except Exception as _e:
+        _st.error(f"Stage 0 Batch Module Error: {_e}")
+        return
+
+    with _st.expander("Stage 0 (Batch Mode): Map Multiple Subject Structures vs. Master Syllabus PDF", expanded=False):
+        _st.caption("Upload 1 Master Program Syllabus PDF and any number of Subject Structure .docx files (12+ subjects supported).")
+        _syl_up = _st.file_uploader(
+            "1. Upload Master Program Syllabus (PDF / DOCX)",
+            type=["pdf", "docx"],
+            key="l5_s0_batch_syl",
+        )
+        _str_ups = _st.file_uploader(
+            "2. Upload Subject Structure Files (Multiple .docx)",
+            type=["docx"],
+            accept_multiple_files=True,
+            key="l5_s0_batch_structs",
+        )
+        if _st.button("Run Batch Stage 0 Mapping", key="l5_s0_batch_btn", type="primary"):
+            if not _syl_up or not _str_ups:
+                _st.warning("Please upload both the Master Syllabus file and at least one Subject Structure .docx file.")
+            else:
+                with _st.spinner(f"Mapping {len(_str_ups)} structure file(s) against syllabus..."):
+                    _syl_text = _l0_b.extract_universal_text(_syl_up.getvalue(), _syl_up.name)
+                    _struct_list = [(f.name, f.getvalue()) for f in _str_ups]
+                    _res = _l0_b.verify_batch_structures(_syl_text, _struct_list)
+                    _st.session_state["l5_s0_batch_res"] = _res
+                    _st.session_state["l5_s0_batch_xlsx"] = _l0_b.build_batch_mapping_excel(_res)
+
+        _bres = _st.session_state.get("l5_s0_batch_res")
+        _bxlsx = _st.session_state.get("l5_s0_batch_xlsx")
+        if _bres and _bxlsx:
+            import pandas as _pd_b
+            _st.success(f"Indexed {_bres['courses_indexed']} course(s) | Mapped {len(_bres['summary_rows'])} structure file(s).")
+            _st.dataframe(_pd_b.DataFrame(_bres["summary_rows"]), use_container_width=True)
+            _st.download_button(
+                "Download Tracker Excel Report (Stage0_Batch_Mapping_Report.xlsx)",
+                data=_bxlsx,
+                file_name="Stage0_Batch_Mapping_Report.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                key="l5_s0_batch_dl",
+            )
+
+_render_stage0_batch_ui_l5()
