@@ -1550,6 +1550,13 @@ def build_deterministic_fallback_report(
     syllabus_text: str = "",
     docx_bytes: bytes | None = None,
 ) -> dict:
+    _fb_title_low = str(title or "").lower()
+    if str(fmt).strip().upper() not in ("MCQ", "QB", "QUESTION BANK") and (
+        _fb_title_low.endswith((".xlsx", ".xlsm"))
+        or any(k in _fb_title_low for k in ("mcq", "question bank", "descriptive", "complete bank", "qb"))
+        or (mcq_stats and int(mcq_stats.get("total_questions", 0) or 0) > 0)
+    ):
+        fmt = "MCQ"
     rep = _legacy_build_deterministic_fallback_report(title, fmt, mcq_stats, ai_cv, has_syllabus, warning_note)
     is_mcq = any(k in str(fmt).lower() for k in ("mcq", "question", "qb", "quiz"))
     cfg = get_active_thresholds()
@@ -1928,6 +1935,14 @@ def run_multi_provider_layer3_audit(
     _cfg = get_active_thresholds()
     min_cv = float(_cfg.get("min_cv", 0.40))
     fmt_upper = str(fmt).strip().upper()
+    _title_low = str(title or "").lower()
+    if fmt_upper not in ("MCQ", "QB", "QUESTION BANK") and (
+        _title_low.endswith((".xlsx", ".xlsm"))
+        or any(k in _title_low for k in ("mcq", "question bank", "descriptive", "complete bank", "qb"))
+        or (mcq_stats and int(mcq_stats.get("total_questions", 0) or 0) > 0)
+    ):
+        fmt = "MCQ"
+        fmt_upper = "MCQ"
     cv_gate = min_cv if fmt_upper in ("SLM", "MODULE", "THEORY", "PPT", "DOCX") else 0.0
     if docx_bytes:
         try:
