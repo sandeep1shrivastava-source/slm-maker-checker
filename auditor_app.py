@@ -183,7 +183,7 @@ def _render_stage0_batch_ui_auditor():
         )
         _str_ups = _st.file_uploader(
             "2. Upload Subject Structure Files (Multiple .docx)",
-            type=["docx"],
+            type=["docx", "doc", "pdf", "xlsx", "xls", "txt"],
             accept_multiple_files=True,
             key="auditor_s0_batch_structs",
         )
