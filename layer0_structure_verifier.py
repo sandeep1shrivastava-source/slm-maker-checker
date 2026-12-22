@@ -440,3 +440,185 @@ def ensure_structure_docx_bytes(raw: bytes, filename: str) -> bytes:
     out_doc.save(buf)
     return buf.getvalue()
 
+
+
+# === BATCH SYLLABUS-VS-STRUCTURE MAPPING (STAGE 0 UPGRADE) ===
+import io as _io
+import difflib as _difflib
+import pandas as _pd
+
+
+def _clean_match_key(text: str) -> str:
+    t = re.sub(r"\.(docx|doc|pdf|xlsx)$", "", str(text or ""), flags=re.I)
+    t = re.sub(r"^\d+[\s_\-\.]*", "", t)  # strip leading numbering like '01 '
+    t = re.sub(r"\b(structure|syllabus|units?|revised|final|copy|v\d+)\b", " ", t, flags=re.I)
+    t = re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    return t
+
+
+def extract_all_courses_from_syllabus(syllabus_text: str) -> list[dict]:
+    """Splits a multi-course Program Syllabus PDF into individual courses via 'Course Name:' or 'Subject:'."""
+    pattern = re.compile(r"(?:^|\n)\s*(?:Course\s+Name|Subject)\s*:\s*([^\n]+)", re.I)
+    matches = list(pattern.finditer(syllabus_text or ""))
+    courses = []
+
+    for idx, m in enumerate(matches):
+        name = re.sub(r"\s+", " ", m.group(1)).strip(" :-")
+        if len(name) < 3 or name.lower() in ("name", "course"):
+            continue
+        start = m.end()
+        end = matches[idx + 1].start() if idx + 1 < len(matches) else len(syllabus_text)
+        body = syllabus_text[start:end].strip()
+
+        # Trim trailing next-semester headings if attached
+        body = re.split(r"\n\s*MBA\s+Semester\s+\d", body, flags=re.I)[0].strip()
+
+        # Extract ordered Units / Modules / Chapters
+        unit_pat = re.compile(
+            r"(?:^|\n)\s*((?:Unit|Module|Chapter)\s+\d+[A-Z]?)\s*[:\-–]\s*([^\n]+)", re.I
+        )
+        units = []
+        u_matches = list(unit_pat.finditer(body))
+        for u_i, um in enumerate(u_matches):
+            u_label = um.group(1).strip()
+            u_title = re.sub(r"\s+", " ", um.group(2)).strip()
+            u_start = um.end()
+            u_end = u_matches[u_i + 1].start() if u_i + 1 < len(u_matches) else len(body)
+            u_body = body[u_start:u_end].strip()
+            topics = [
+                re.sub(r"^[\-\•\*\d\.\)\s]+", "", ln).strip()
+                for ln in u_body.splitlines()
+                if len(ln.strip()) >= 5
+                and not ln.strip().lower().startswith(("syllabus", "learning outcomes", "learning objectives", "text book"))
+            ]
+            units.append({
+                "unit_label": u_label,
+                "unit_title": u_title,
+                "topics": topics[:20],
+            })
+
+        courses.append({
+            "course_name": name,
+            "match_key": _clean_match_key(name),
+            "raw_body": body,
+            "units": units,
+            "unit_count": len(units),
+        })
+
+    return courses
+
+
+def _extract_structure_units_text(docx_bytes: bytes, filename: str) -> tuple[str, list[dict]]:
+    """Extracts unit/module headings and combined text from a subject structure .docx."""
+    text = extract_universal_text(docx_bytes, filename)
+    unit_pat = re.compile(
+        r"(?:^|\n)\s*((?:Unit|Module|Chapter)\s+(?:\d+[A-Z]?|[IVX]+))\s*[:\-–]?\s*([^\n]*)",
+        re.I,
+    )
+    found = []
+    for m in unit_pat.finditer(text or ""):
+        lbl = m.group(1).strip()
+        title = re.sub(r"\s+", " ", m.group(2)).strip()
+        found.append({"label": lbl, "title": title})
+    return text, found
+
+
+def verify_batch_structures(syllabus_text: str, structure_files: list[tuple[str, bytes]]) -> dict:
+    """
+    Compares 1 master program syllabus against N uploaded structure files.
+    structure_files: list of (filename, raw_bytes).
+    Returns {'summary_rows': [...], 'detail_rows': [...], 'courses_indexed': int}.
+    """
+    courses = extract_all_courses_from_syllabus(syllabus_text)
+    summary_rows = []
+    detail_rows = []
+
+    for fname, raw in structure_files:
+        f_key = _clean_match_key(fname)
+        struct_docx_bytes = ensure_structure_docx_bytes(raw, fname)
+        struct_text, struct_units = _extract_structure_units_text(struct_docx_bytes, fname)
+        struct_tokens = _tokenize(struct_text)
+
+        # Match structure file to best course in syllabus PDF
+        best_course = None
+        best_ratio = 0.0
+        for c in courses:
+            r = _difflib.SequenceMatcher(None, f_key, c["match_key"]).ratio()
+            # Boost exact substring match
+            if c["match_key"] and (c["match_key"] in f_key or f_key in c["match_key"]):
+                r = max(r, 0.90)
+            if r > best_ratio:
+                best_ratio = r
+                best_course = c
+
+        if not best_course or best_ratio < 0.52:
+            summary_rows.append({
+                "Structure File": fname,
+                "Matched Syllabus Course": "NOT FOUND IN SYLLABUS",
+                "Match Confidence": f"{best_ratio*100:.0f}%",
+                "Syllabus Units": 0,
+                "Structure Units Found": len(struct_units),
+                "Topics Covered": "0 / 0",
+                "Coverage %": 0.0,
+                "Status": "Not in Program Syllabus (Mismatch)",
+                "Remarks": "File does not match any Course Name in the uploaded syllabus PDF.",
+            })
+            continue
+
+        covered_count = 0
+        total_units = max(len(best_course["units"]), 1)
+        for u in best_course["units"]:
+            u_tokens = _tokenize(u["unit_title"] + " " + " ".join(u["topics"][:6]))
+            if not u_tokens:
+                overlap = 0.0
+            else:
+                overlap = len(u_tokens & struct_tokens) / len(u_tokens)
+            is_cov = overlap >= 0.30
+            if is_cov:
+                covered_count += 1
+            detail_rows.append({
+                "Structure File": fname,
+                "Syllabus Course": best_course["course_name"],
+                "Syllabus Unit": u["unit_label"],
+                "Syllabus Topic": u["unit_title"],
+                "Term Overlap %": round(overlap * 100, 1),
+                "Status": "Covered" if is_cov else "Missing / Low Coverage",
+            })
+
+        cov_pct = round((covered_count / total_units) * 100, 1)
+        if cov_pct >= 85.0:
+            status = "Fully Mapped"
+        elif cov_pct >= 50.0:
+            status = "Partly Mapped"
+        else:
+            status = "Major Gap"
+
+        summary_rows.append({
+            "Structure File": fname,
+            "Matched Syllabus Course": best_course["course_name"],
+            "Match Confidence": f"{best_ratio*100:.0f}%",
+            "Syllabus Units": len(best_course["units"]),
+            "Structure Units Found": len(struct_units),
+            "Topics Covered": f"{covered_count} / {len(best_course['units'])}",
+            "Coverage %": cov_pct,
+            "Status": status,
+            "Remarks": "" if status == "Fully Mapped" else "Review missing units in Detailed_Topic_Map tab.",
+        })
+
+    return {
+        "courses_indexed": len(courses),
+        "summary_rows": summary_rows,
+        "detail_rows": detail_rows,
+    }
+
+
+def build_batch_mapping_excel(batch_result: dict) -> bytes:
+    """Exports a Tracker-ready .xlsx workbook with Subject_Summary and Detailed_Topic_Map tabs."""
+    buf = _io.BytesIO()
+    df_sum = _pd.DataFrame(batch_result.get("summary_rows", []))
+    df_det = _pd.DataFrame(batch_result.get("detail_rows", []))
+    with _pd.ExcelWriter(buf, engine="openpyxl") as writer:
+        df_sum.to_excel(writer, sheet_name="Subject_Summary", index=False)
+        df_det.to_excel(writer, sheet_name="Detailed_Topic_Map", index=False)
+    buf.seek(0)
+    return buf.getvalue()
