@@ -3598,3 +3598,33 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# === SAFE QB AUTO-ROUTING & SYLLABUS FILTER (NON-DESTRUCTIVE) ===
+def _is_qb_filename(_name: str) -> bool:
+    """Return True if filename clearly indicates a Question Bank / MCQ / Descriptive sheet."""
+    _n = str(_name or "").lower()
+    return (
+        _n.endswith((".xlsx", ".xls", ".csv"))
+        or any(k in _n for k in ("mcq", "descriptive", "question bank", "_qb", "-qb", " qb", "complete bank"))
+    )
+
+def _filter_syllabus_boilerplate(_lines: list) -> list:
+    """Strip QA Report headers, PO1-PO8 outcomes, and university regulation boilerplate from syllabus topic lists."""
+    _skip_re = re.compile(
+        r"(?i)^(qa report:|manuscript title:|overall score:|ugc\s*&?\s*ai|ugc\s*12-parameter|"
+        r"score breakdown|plagiarism\s*/|ai generation index|independent checker audit|"
+        r"syllabus mapping:|mapping verdict:|fixes that would lift|program outcomes|"
+        r"po\d+|the university reserves|bachelor of computer applications|\[online mode\]|"
+        r"structure doc\s*\d+|section references follow|no significant conceptual repetition|"
+        r"no major grammatical|all items align with|3b\.\s*clarity)"
+    )
+    _cleaned = []
+    for _ln in _lines:
+        _s = str(_ln or "").strip()
+        if not _s or len(_s) < 4:
+            continue
+        if _skip_re.search(_s):
+            continue
+        _cleaned.append(_s)
+    return _cleaned if _cleaned else list(_lines)
+
