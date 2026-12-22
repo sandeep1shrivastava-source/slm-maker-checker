@@ -714,9 +714,12 @@ def build_batch_mapping_docx(batch_res: dict, program_title: str = "Batch Syllab
                     r.font.size = Pt(9)
         for sr in sub_rows:
             rc = dt.add_row().cells
-            rc[0].text = str(sr.get("Syllabus Unit / Topic", sr.get("Unit", "")))
-            rc[1].text = str(sr.get("Matched", sr.get("Status", "")))
-            rc[2].text = str(sr.get("Remarks", sr.get("Notes", "")))
+            _u = str(sr.get("Syllabus Unit", "")).strip()
+            _t = str(sr.get("Syllabus Topic", "")).strip()
+            rc[0].text = f"{_u}: {_t}" if (_u and _t) else (_t or _u)
+            rc[1].text = str(sr.get("Status", sr.get("Matched", "")))
+            _ov = sr.get("Term Overlap %", "")
+            rc[2].text = f"Term Overlap: {_ov}%" if _ov != "" else str(sr.get("Remarks", sr.get("Notes", "")))
             for cell in rc:
                 for p in cell.paragraphs:
                     for r in p.runs:
