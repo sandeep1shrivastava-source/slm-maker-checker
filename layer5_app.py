@@ -237,6 +237,7 @@ def _render_stage0_batch_ui_l5():
                     _st.session_state["l5_s0_batch_res"] = _res
                     _st.session_state["l5_s0_batch_xlsx"] = _l0_b.build_batch_mapping_excel(_res)
                     _st.session_state["l5_s0_batch_docx"] = _l0_b.build_batch_mapping_docx(_res)
+                    _st.session_state["l5_s0_batch_pdf"] = _l0_b.build_batch_mapping_pdf(_res)
 
         _bres = _st.session_state.get("l5_s0_batch_res")
         _bxlsx = _st.session_state.get("l5_s0_batch_xlsx")
@@ -259,6 +260,15 @@ def _render_stage0_batch_ui_l5():
                     file_name="Stage0_Batch_Mapping_Report.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     key="l5_s0_batch_docx_dl",
+                )
+            _bpdf = _st.session_state.get("l5_s0_batch_pdf")
+            if _bpdf:
+                _st.download_button(
+                    "Download Non-Editable PDF Report (Stage0_Batch_Mapping_Report.pdf)",
+                    data=_bpdf,
+                    file_name="Stage0_Batch_Mapping_Report.pdf",
+                    mime="application/pdf",
+                    key="l5_s0_batch_pdf_dl",
                 )
 
         st.markdown("---")

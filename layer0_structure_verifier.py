@@ -740,3 +740,137 @@ def build_batch_mapping_docx(batch_res: dict, program_title: str = "Batch Syllab
     buf = io.BytesIO()
     doc.save(buf)
     return buf.getvalue()
+
+
+def build_batch_mapping_pdf(batch_res: dict, program_title: str = "Batch Syllabus & Structure Mapping Report") -> bytes:
+    """Generate a non-editable, formatted executive PDF report using ReportLab."""
+    import io
+    from collections import defaultdict
+    from reportlab.lib.pagesizes import letter
+    from reportlab.lib import colors
+    from reportlab.lib.units import inch
+    from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+    from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        topMargin=0.55 * inch,
+        bottomMargin=0.55 * inch,
+        leftMargin=0.55 * inch,
+        rightMargin=0.55 * inch,
+    )
+    styles = getSampleStyleSheet()
+    navy = colors.HexColor("#1B365D")
+    light_bg = colors.HexColor("#F2F5F9")
+    border_col = colors.HexColor("#CBD5E1")
+
+    title_style = ParagraphStyle("TitleNavy", parent=styles["Heading1"], textColor=navy, fontSize=16, spaceAfter=6)
+    h1_style = ParagraphStyle("H1Navy", parent=styles["Heading2"], textColor=navy, fontSize=12, spaceBefore=12, spaceAfter=4)
+    h2_style = ParagraphStyle("H2Navy", parent=styles["Heading3"], textColor=navy, fontSize=10, spaceBefore=8, spaceAfter=3)
+    cell_style = ParagraphStyle("Cell", parent=styles["Normal"], fontSize=7.5, leading=9.5)
+    cell_bold = ParagraphStyle("CellBold", parent=cell_style, fontName="Helvetica-Bold", textColor=colors.white)
+
+    elements = []
+    elements.append(Paragraph(program_title, title_style))
+
+    summary_rows = batch_res.get("summary_rows", [])
+    detail_rows = batch_res.get("detail_rows", [])
+    courses_indexed = batch_res.get("courses_indexed", 0)
+    n_total = len(summary_rows)
+    n_full = sum(1 for r in summary_rows if "Fully" in str(r.get("Status", "")))
+
+    elements.append(Paragraph(
+        f"<b>Executive Summary:</b> Indexed {courses_indexed} course(s) from the Master Syllabus PDF. "
+        f"Evaluated {n_total} structure file(s); {n_full} achieved full mapping.",
+        styles["Normal"]
+    ))
+    elements.append(Spacer(1, 8))
+
+    # 1. Overview Table
+    elements.append(Paragraph("1. Subject-Wise Mapping Overview", h1_style))
+    ov_data = [[
+        Paragraph("Subject / Matched Course", cell_bold),
+        Paragraph("Source Structure Document", cell_bold),
+        Paragraph("Status", cell_bold),
+        Paragraph("Mapping %", cell_bold),
+    ]]
+    for row in summary_rows:
+        ov_data.append([
+            Paragraph(str(row.get("Matched Syllabus Course", "")), cell_style),
+            Paragraph(str(row.get("Structure File", "")), cell_style),
+            Paragraph(str(row.get("Status", "")), cell_style),
+            Paragraph(f"{row.get('Coverage %', 0)}%", cell_style),
+        ])
+
+    ov_tbl = Table(ov_data, colWidths=[2.1 * inch, 3.0 * inch, 1.3 * inch, 0.9 * inch], repeatRows=1)
+    ov_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), navy),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, light_bg]),
+        ("GRID", (0, 0), (-1, -1), 0.4, border_col),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    elements.append(ov_tbl)
+
+    # 2. Detailed Subject-by-Subject Mapping
+    elements.append(Paragraph("2. Detailed Subject-by-Subject Mapping", h1_style))
+    grouped = defaultdict(list)
+    for d in detail_rows:
+        grouped[d.get("Structure File", "Unknown")].append(d)
+
+    for idx, row in enumerate(summary_rows, start=1):
+        sf = row.get("Structure File", "")
+        course = row.get("Matched Syllabus Course", "")
+        cov = row.get("Coverage %", 0)
+        elements.append(Paragraph(f"2.{idx} {course} — {cov}% Mapped", h2_style))
+        elements.append(Paragraph(f"<i>Source File: {sf} | Status: {row.get('Status', '')}</i>", cell_style))
+        elements.append(Spacer(1, 3))
+
+        sub_rows = grouped.get(sf, [])
+        if not sub_rows:
+            elements.append(Paragraph("No detailed unit-level mapping rows available.", cell_style))
+            continue
+
+        dt_data = [[
+            Paragraph("Syllabus Unit / Topic", cell_bold),
+            Paragraph("Status", cell_bold),
+            Paragraph("Alignment Remarks", cell_bold),
+        ]]
+        for sr in sub_rows:
+            _u = str(sr.get("Syllabus Unit", "")).strip()
+            _t = str(sr.get("Syllabus Topic", "")).strip()
+            topic_txt = f"{_u}: {_t}" if (_u and _t) else (_t or _u)
+            _ov = sr.get("Term Overlap %", "")
+            rem_txt = f"Term Overlap: {_ov}%" if _ov != "" else str(sr.get("Remarks", ""))
+            dt_data.append([
+                Paragraph(topic_txt, cell_style),
+                Paragraph(str(sr.get("Status", "")), cell_style),
+                Paragraph(rem_txt, cell_style),
+            ])
+
+        dt_tbl = Table(dt_data, colWidths=[4.3 * inch, 1.0 * inch, 2.0 * inch], repeatRows=1)
+        dt_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), navy),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, light_bg]),
+            ("GRID", (0, 0), (-1, -1), 0.4, border_col),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ]))
+        elements.append(dt_tbl)
+        elements.append(Spacer(1, 6))
+
+    # 3. Pending / Mismatched Subjects
+    elements.append(Paragraph("3. Pending / Mismatched Subjects", h1_style))
+    gaps = [r for r in summary_rows if "Fully" not in str(r.get("Status", ""))]
+    if not gaps:
+        elements.append(Paragraph("None. All uploaded structure documents are fully mapped against the master syllabus PDF.", cell_style))
+    else:
+        for g in gaps:
+            elements.append(Paragraph(f"• {g.get('Structure File', '')} — {g.get('Status', '')} ({g.get('Coverage %', 0)}%)", cell_style))
+
+    doc.build(elements)
+    return buf.getvalue()
