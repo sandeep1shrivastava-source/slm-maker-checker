@@ -166,7 +166,7 @@ def require_team_auth() -> bool:
     _mode=str(st.session_state.get("_app_layer_mode","l4")).lower()
     is_l5=_mode=="l5"
     if is_l5 and not st.session_state.get("layer3_auth_ok",False) and _l5_sso():
-        u=_l5_sso(); tok=create_signed_auth_token(u); st.session_state.update({"layer3_auth_ok":True,"layer3_auth_user":u,"layer3_auth_token":tok}); st.query_params.clear(); st.query_params["_auth"]=tok
+        u=_l5_sso(); tok=create_signed_auth_token(u); st.session_state.update({"layer3_auth_ok":True,"layer3_auth_user":u,"layer3_auth_token":tok}); st.query_params.clear()
     approved = parse_approved_emails(layer5=is_l5)
     passcode = str(st.secrets.get("LAYER5_PASSCODE" if is_l5 else "TEAM_PASSCODE") or st.secrets.get("TEAM_PASSCODE", "")).strip()
 
@@ -182,12 +182,12 @@ def require_team_auth() -> bool:
             st.session_state["layer3_auth_ok"] = True
             st.session_state["layer3_auth_user"] = verified_user
             st.session_state["layer3_auth_token"] = url_tok
+            st.query_params.pop("_auth", None)
 
     # If already signed in, keep _auth in URL and exit BEFORE rendering any login form
     if st.session_state.get("layer3_auth_ok", False):
-        tok = get_current_auth_token()
-        if st.query_params.get("_auth") != tok:
-            st.query_params["_auth"] = tok
+        if "_auth" in st.query_params:
+            st.query_params.pop("_auth", None)
         usr = st.session_state.get("layer3_auth_user", "Team Member")
         st.sidebar.success(f"👤 Workplace Login: **{usr}**")
         if st.sidebar.button("🔒 Sign Out", use_container_width=True):
@@ -262,7 +262,7 @@ def require_team_auth() -> bool:
                                 st.session_state["layer3_auth_ok"] = True
                                 st.session_state["layer3_auth_user"] = target
                                 st.session_state["layer3_auth_token"] = tok
-                                st.query_params["_auth"] = tok
+                                st.query_params.pop("_auth", None)
                                 st.rerun()
                             else:
                                 st.error("Invalid verification code.")
@@ -278,7 +278,7 @@ def require_team_auth() -> bool:
                             st.session_state["layer3_auth_ok"] = True
                             st.session_state["layer3_auth_user"] = "Passcode Session"
                             st.session_state["layer3_auth_token"] = tok
-                            st.query_params["_auth"] = tok
+                            st.query_params.pop("_auth", None)
                             st.rerun()
                         else:
                             st.error("Incorrect passcode.")
