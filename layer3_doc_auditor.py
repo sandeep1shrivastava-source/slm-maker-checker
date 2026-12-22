@@ -2026,6 +2026,10 @@ def run_multi_provider_layer3_audit(
         fmt = "MCQ"
         fmt_upper = "MCQ"
     cv_gate = min_cv if fmt_upper in ("SLM", "MODULE", "THEORY", "PPT", "DOCX") else 0.0
+    # [SURGICAL QB AUTO-ROUTE]
+    _qb_name_hint = str(locals().get('doc_title', locals().get('filename', '')))
+    if '_is_qb_filename' in globals() and _is_qb_filename(_qb_name_hint) and fmt_upper == 'SLM':
+        fmt_upper = 'QB'
     if docx_bytes:
         try:
             precheck = run_docx_forensic_precheck(docx_bytes, doc_type=fmt_upper, min_cv=cv_gate)
