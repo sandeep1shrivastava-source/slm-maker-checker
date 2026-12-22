@@ -176,6 +176,15 @@ def _render_stage0_batch_ui_auditor():
 
     with _st.expander("Stage 0 (Batch Mode): Map Multiple Subject Structures vs. Master Syllabus PDF", expanded=False):
         _st.caption("Upload 1 Master Program Syllabus PDF and any number of Subject Structure .docx files (12+ subjects supported).")
+        _mc1, _mc2, _mc3 = _st.columns(3)
+        _univ_name = _mc1.text_input("University Name", placeholder="e.g., DY Patil", key="auditor_s0_batch_univ")
+        _prog_name = _mc2.text_input("Program / Semester", placeholder="e.g., MBA Sem 2", key="auditor_s0_batch_prog")
+        _batch_name = _mc3.text_input("Batch", placeholder="e.g., July 2026", key="auditor_s0_batch_batch")
+        _title_parts = [x.strip() for x in [_univ_name, _prog_name, _batch_name] if x.strip()]
+        _report_title = " — ".join(_title_parts) + " Syllabus & Structure Mapping Report" if _title_parts else "Batch Syllabus & Structure Mapping Report"
+        import re as _re_fn
+        _slug = _re_fn.sub(r"[^A-Za-z0-9]+", "_", "_".join(_title_parts)).strip("_")
+        _base_fname = f"{_slug}_Mapping_Report" if _slug else "Stage0_Batch_Mapping_Report"
         _syl_up = _st.file_uploader(
             "1. Upload Master Program Syllabus (PDF / DOCX)",
             type=["pdf", "docx"],
@@ -196,9 +205,10 @@ def _render_stage0_batch_ui_auditor():
                     _struct_list = [(f.name, f.getvalue()) for f in _str_ups]
                     _res = _l0_b.verify_batch_structures(_syl_text, _struct_list)
                     _st.session_state["auditor_s0_batch_res"] = _res
+                    _st.session_state["auditor_s0_batch_fname"] = _base_fname
                     _st.session_state["auditor_s0_batch_xlsx"] = _l0_b.build_batch_mapping_excel(_res)
-                    _st.session_state["auditor_s0_batch_docx"] = _l0_b.build_batch_mapping_docx(_res)
-                    _st.session_state["auditor_s0_batch_pdf"] = _l0_b.build_batch_mapping_pdf(_res)
+                    _st.session_state["auditor_s0_batch_docx"] = _l0_b.build_batch_mapping_docx(_res, program_title=_report_title)
+                    _st.session_state["auditor_s0_batch_pdf"] = _l0_b.build_batch_mapping_pdf(_res, program_title=_report_title)
 
         _bres = _st.session_state.get("auditor_s0_batch_res")
         _bxlsx = _st.session_state.get("auditor_s0_batch_xlsx")
@@ -209,7 +219,7 @@ def _render_stage0_batch_ui_auditor():
             _st.download_button(
                 "Download Tracker Excel Report (Stage0_Batch_Mapping_Report.xlsx)",
                 data=_bxlsx,
-                file_name="Stage0_Batch_Mapping_Report.xlsx",
+                file_name=f"{_st.session_state.get('auditor_s0_batch_fname', 'Stage0_Batch_Mapping_Report')}.xlsx",
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 key="auditor_s0_batch_dl",
             )
@@ -218,7 +228,7 @@ def _render_stage0_batch_ui_auditor():
                 _st.download_button(
                     "Download Formatted Mapping Report (Stage0_Batch_Mapping_Report.docx)",
                     data=_bdocx,
-                    file_name="Stage0_Batch_Mapping_Report.docx",
+                    file_name=f"{_st.session_state.get('auditor_s0_batch_fname', 'Stage0_Batch_Mapping_Report')}.docx",
                     mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                     key="auditor_s0_batch_docx_dl",
                 )
@@ -227,7 +237,7 @@ def _render_stage0_batch_ui_auditor():
                 _st.download_button(
                     "Download Non-Editable PDF Report (Stage0_Batch_Mapping_Report.pdf)",
                     data=_bpdf,
-                    file_name="Stage0_Batch_Mapping_Report.pdf",
+                    file_name=f"{_st.session_state.get('auditor_s0_batch_fname', 'Stage0_Batch_Mapping_Report')}.pdf",
                     mime="application/pdf",
                     key="auditor_s0_batch_pdf_dl",
                 )
