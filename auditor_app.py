@@ -197,6 +197,7 @@ def _render_stage0_batch_ui_auditor():
                     _res = _l0_b.verify_batch_structures(_syl_text, _struct_list)
                     _st.session_state["auditor_s0_batch_res"] = _res
                     _st.session_state["auditor_s0_batch_xlsx"] = _l0_b.build_batch_mapping_excel(_res)
+                    _st.session_state["auditor_s0_batch_docx"] = _l0_b.build_batch_mapping_docx(_res)
 
         _bres = _st.session_state.get("auditor_s0_batch_res")
         _bxlsx = _st.session_state.get("auditor_s0_batch_xlsx")
@@ -211,6 +212,15 @@ def _render_stage0_batch_ui_auditor():
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 key="auditor_s0_batch_dl",
             )
+            _bdocx = _st.session_state.get("auditor_s0_batch_docx")
+            if _bdocx:
+                _st.download_button(
+                    "Download Formatted Mapping Report (Stage0_Batch_Mapping_Report.docx)",
+                    data=_bdocx,
+                    file_name="Stage0_Batch_Mapping_Report.docx",
+                    mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    key="auditor_s0_batch_docx_dl",
+                )
 
         st.markdown("---")
 

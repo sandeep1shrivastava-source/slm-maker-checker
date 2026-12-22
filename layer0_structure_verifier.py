@@ -622,3 +622,118 @@ def build_batch_mapping_excel(batch_result: dict) -> bytes:
         df_det.to_excel(writer, sheet_name="Detailed_Topic_Map", index=False)
     buf.seek(0)
     return buf.getvalue()
+
+
+def build_batch_mapping_docx(batch_res: dict, program_title: str = "Batch Syllabus & Structure Mapping Report") -> bytes:
+    """Generate a formatted, executive-ready DOCX report matching the DY Patil MBA mapping report layout."""
+    import io
+    from docx import Document
+    from docx.shared import Inches, Pt, RGBColor
+    from docx.enum.table import WD_TABLE_ALIGNMENT
+
+    doc = Document()
+    for section in doc.sections:
+        section.top_margin = Inches(0.6)
+        section.bottom_margin = Inches(0.6)
+        section.left_margin = Inches(0.6)
+        section.right_margin = Inches(0.6)
+
+    # Header Title
+    h = doc.add_heading(program_title, level=0)
+    for run in h.runs:
+        run.font.color.rgb = RGBColor(0x1B, 0x36, 0x5D)
+
+    summary_rows = batch_res.get("summary_rows", [])
+    detail_rows = batch_res.get("detail_rows", [])
+    courses_indexed = batch_res.get("courses_indexed", 0)
+
+    n_total = len(summary_rows)
+    n_full = sum(1 for r in summary_rows if "Fully" in str(r.get("Status", "")))
+    p_exec = doc.add_paragraph()
+    r_b = p_exec.add_run("Executive Summary: ")
+    r_b.bold = True
+    p_exec.add_run(
+        f"Indexed {courses_indexed} course(s) from the Master Syllabus PDF. "
+        f"Evaluated {n_total} structure file(s); {n_full} achieved full mapping."
+    )
+
+    # 1. Overview Table
+    doc.add_heading("1. Subject-Wise Mapping Overview", level=1)
+    cols = ["Subject / Matched Course", "Source Structure Document", "Status", "Mapping %"]
+    tbl = doc.add_table(rows=1, cols=len(cols))
+    tbl.style = "Table Grid"
+    tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    for i, c in enumerate(cols):
+        cell = tbl.rows[0].cells[i]
+        cell.text = c
+        for p in cell.paragraphs:
+            for r in p.runs:
+                r.bold = True
+                r.font.size = Pt(9.5)
+
+    for row in summary_rows:
+        rc = tbl.add_row().cells
+        rc[0].text = str(row.get("Matched Syllabus Course", ""))
+        rc[1].text = str(row.get("Structure File", ""))
+        rc[2].text = str(row.get("Status", ""))
+        rc[3].text = f"{row.get('Coverage %', 0)}%"
+        for cell in rc:
+            for p in cell.paragraphs:
+                for r in p.runs:
+                    r.font.size = Pt(9)
+
+    # 2. Detailed Subject-by-Subject Mapping
+    doc.add_heading("2. Detailed Subject-by-Subject Mapping", level=1)
+    from collections import defaultdict
+    grouped = defaultdict(list)
+    for d in detail_rows:
+        grouped[d.get("Structure File", "Unknown")].append(d)
+
+    for idx, row in enumerate(summary_rows, start=1):
+        sf = row.get("Structure File", "")
+        course = row.get("Matched Syllabus Course", "")
+        cov = row.get("Coverage %", 0)
+        doc.add_heading(f"2.{idx} {course} — {cov}% Mapped", level=2)
+        p_sub = doc.add_paragraph()
+        p_sub.add_run(f"Source File: {sf} | Status: {row.get('Status', '')}").italic = True
+
+        sub_rows = grouped.get(sf, [])
+        if not sub_rows:
+            doc.add_paragraph("No detailed unit-level mapping rows available (file not found in syllabus).")
+            continue
+
+        dt = doc.add_table(rows=1, cols=3)
+        dt.style = "Table Grid"
+        dt.alignment = WD_TABLE_ALIGNMENT.CENTER
+        for i, htxt in enumerate(["Syllabus Unit / Topic", "Matched?", "Alignment Remarks"]):
+            cell = dt.rows[0].cells[i]
+            cell.text = htxt
+            for p in cell.paragraphs:
+                for r in p.runs:
+                    r.bold = True
+                    r.font.size = Pt(9)
+        for sr in sub_rows:
+            rc = dt.add_row().cells
+            rc[0].text = str(sr.get("Syllabus Unit / Topic", sr.get("Unit", "")))
+            rc[1].text = str(sr.get("Matched", sr.get("Status", "")))
+            rc[2].text = str(sr.get("Remarks", sr.get("Notes", "")))
+            for cell in rc:
+                for p in cell.paragraphs:
+                    for r in p.runs:
+                        r.font.size = Pt(8.5)
+
+    # 3. Pending / Mismatched & Next Steps
+    doc.add_heading("3. Pending / Mismatched Subjects", level=1)
+    gaps = [r for r in summary_rows if "Fully" not in str(r.get("Status", ""))]
+    if not gaps:
+        doc.add_paragraph("None. All uploaded structure documents are fully mapped against the master syllabus PDF.")
+    else:
+        for g in gaps:
+            doc.add_paragraph(
+                f"{g.get('Structure File', '')} — {g.get('Status', '')} ({g.get('Coverage %', 0)}%)",
+                style="List Bullet",
+            )
+
+    buf = io.BytesIO()
+    doc.save(buf)
+    return buf.getvalue()
