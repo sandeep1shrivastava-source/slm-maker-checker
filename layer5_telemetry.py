@@ -149,6 +149,14 @@ def record_token_usage(
         "Saved (INR)": saved_inr,
     }
     st.session_state.setdefault("token_usage_log", []).append(rec)
+    _append_activity_index(
+        event_type=str(rec.get('Execution Mode', 'Audit / Generation')),
+        doc_subject=str(rec.get('Subject', '')),
+        provider_model=str(rec.get('Key / Mode', '')),
+        in_tok=in_tok,
+        out_tok=out_tok,
+        saved_tok=saved_tok,
+    )
 
     sheets_svc = st.session_state.get("l5_sheets_svc")
     tracker_id = st.session_state.get("l5_tracker_id", "")
@@ -270,5 +278,116 @@ def render_token_analytics_panel(sheets_svc: Any = None, tracker_id: str = "") -
         )
         st.plotly_chart(fig_subj, use_container_width=True)
 
+    render_user_activity_index()
     with st.expander("View Raw Token Audit Log Table"):
         st.dataframe(df.iloc[::-1], use_container_width=True)
+
+
+# === USER ACTIVITY & TOKEN USAGE INDEX ===
+import csv as _idx_csv
+from pathlib import Path as _IdxPath
+from datetime import datetime as _idx_dt
+
+ACTIVITY_INDEX_FILE = _IdxPath("user_activity_index.csv")
+ACTIVITY_INDEX_HEADERS = [
+    "Timestamp", "Date", "User Email", "Event Type",
+    "University / Batch", "Document / Subject", "Provider / Model",
+    "Input Tokens", "Output Tokens", "Total Tokens", "Tokens Saved (Det.)"
+]
+
+def _append_activity_index(
+    event_type: str,
+    user_email: str = "",
+    doc_subject: str = "",
+    univ_batch: str = "",
+    provider_model: str = "",
+    in_tok: int = 0,
+    out_tok: int = 0,
+    saved_tok: int = 0,
+) -> None:
+    try:
+        import streamlit as _st_idx
+        email = (user_email or str(_st_idx.session_state.get("layer3_auth_user", "") or "unknown")).strip().lower()
+        now = _idx_dt.now()
+        row = {
+            "Timestamp": now.strftime("%Y-%m-%d %H:%M:%S"),
+            "Date": now.strftime("%Y-%m-%d"),
+            "User Email": email,
+            "Event Type": str(event_type or "Activity"),
+            "University / Batch": str(univ_batch or _st_idx.session_state.get("l5_active_univ_batch", "") or ""),
+            "Document / Subject": str(doc_subject or ""),
+            "Provider / Model": str(provider_model or ""),
+            "Input Tokens": int(in_tok or 0),
+            "Output Tokens": int(out_tok or 0),
+            "Total Tokens": int(in_tok or 0) + int(out_tok or 0),
+            "Tokens Saved (Det.)": int(saved_tok or 0),
+        }
+        _st_idx.session_state.setdefault("user_activity_index_mem", []).append(row)
+        write_hdr = not ACTIVITY_INDEX_FILE.exists() or ACTIVITY_INDEX_FILE.stat().st_size == 0
+        with ACTIVITY_INDEX_FILE.open("a", newline="", encoding="utf-8") as _f:
+            _w = _idx_csv.DictWriter(_f, fieldnames=ACTIVITY_INDEX_HEADERS)
+            if write_hdr:
+                _w.writeheader()
+            _w.writerow(row)
+    except Exception:
+        pass
+
+def _load_activity_index_df():
+    import pandas as _pd_idx
+    import streamlit as _st_idx
+    rows = []
+    if ACTIVITY_INDEX_FILE.exists():
+        try:
+            _df_disk = _pd_idx.read_csv(ACTIVITY_INDEX_FILE)
+            if not _df_disk.empty:
+                return _df_disk
+        except Exception:
+            pass
+    rows = _st_idx.session_state.get("user_activity_index_mem", [])
+    return _pd_idx.DataFrame(rows, columns=ACTIVITY_INDEX_HEADERS)
+
+def render_user_activity_index() -> None:
+    import streamlit as _st_idx
+    _st_idx.markdown("---")
+    _st_idx.markdown("### 📋 User Activity & Token Usage Index")
+    _df_idx = _load_activity_index_df()
+    if _df_idx.empty:
+        _st_idx.info("No user activity indexed yet. Logins, audits, and deliverables will appear here automatically.")
+        return
+
+    for _c in ("Input Tokens", "Output Tokens", "Total Tokens", "Tokens Saved (Det.)"):
+        if _c in _df_idx.columns:
+            _df_idx[_c] = _df_idx[_c].fillna(0).astype(int)
+
+    _u_sum = _df_idx.groupby("User Email", as_index=False).agg(
+        Total_Logins=("Event Type", lambda s: int((s == "Login").sum())),
+        Docs_Processed=("Event Type", lambda s: int((s != "Login").sum())),
+        Total_Tokens=("Total Tokens", "sum"),
+        Tokens_Saved=("Tokens Saved (Det.)", "sum"),
+        Last_Active=("Timestamp", "max"),
+    )
+    _st_idx.markdown("**Approved User Summary Index**")
+    _st_idx.dataframe(_u_sum, use_container_width=True, hide_index=True)
+
+    _fc1, _fc2, _fc3 = _st_idx.columns(3)
+    _sel_user = _fc1.selectbox("Filter by Email", ["All"] + sorted(_df_idx["User Email"].dropna().unique().tolist()), key="idx_flt_user")
+    _sel_evt = _fc2.selectbox("Filter by Event", ["All"] + sorted(_df_idx["Event Type"].dropna().unique().tolist()), key="idx_flt_evt")
+    _sel_dt = _fc3.selectbox("Filter by Date", ["All"] + sorted(_df_idx["Date"].dropna().unique().tolist(), reverse=True), key="idx_flt_dt")
+
+    _view = _df_idx.copy()
+    if _sel_user != "All":
+        _view = _view[_view["User Email"] == _sel_user]
+    if _sel_evt != "All":
+        _view = _view[_view["Event Type"] == _sel_evt]
+    if _sel_dt != "All":
+        _view = _view[_view["Date"] == _sel_dt]
+
+    _st_idx.markdown("**Detailed Activity & Token Audit Index**")
+    _st_idx.dataframe(_view.sort_values("Timestamp", ascending=False), use_container_width=True, hide_index=True)
+    _st_idx.download_button(
+        "⬇️ Download User Activity & Token Index (CSV)",
+        data=_view.to_csv(index=False).encode("utf-8"),
+        file_name="User_Activity_Token_Index.csv",
+        mime="text/csv",
+        key="idx_dl_csv",
+    )
