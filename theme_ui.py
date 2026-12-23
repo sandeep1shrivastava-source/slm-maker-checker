@@ -119,6 +119,38 @@ def apply_executive_theme(
               background-color: #374151;
               border-color: #E51937;
           }
+
+          /* INPUT CONTRAST FIX */
+          input, textarea, select,
+          div[data-baseweb="input"] > div,
+          div[data-baseweb="base-input"] > input,
+          div[data-baseweb="select"] > div {
+              background-color: #FFFFFF !important;
+              color: #111827 !important;
+              -webkit-text-fill-color: #111827 !important;
+              border-color: #CBD5E1 !important;
+          }
+          input::placeholder, textarea::placeholder {
+              color: #64748B !important;
+              -webkit-text-fill-color: #64748B !important;
+          }
+          section[data-testid="stSidebar"] input,
+          section[data-testid="stSidebar"] textarea,
+          section[data-testid="stSidebar"] div[data-baseweb="input"] > div,
+          section[data-testid="stSidebar"] div[data-baseweb="select"] > div {
+              background-color: #1F2937 !important;
+              color: #F8FAFC !important;
+              -webkit-text-fill-color: #F8FAFC !important;
+              border-color: #374151 !important;
+          }
+          label, div[data-testid="stWidgetLabel"] p {
+              color: #111827 !important;
+              font-weight: 500 !important;
+          }
+          section[data-testid="stSidebar"] label,
+          section[data-testid="stSidebar"] div[data-testid="stWidgetLabel"] p {
+              color: #F8FAFC !important;
+          }
         </style>
         """,
         unsafe_allow_html=True,
