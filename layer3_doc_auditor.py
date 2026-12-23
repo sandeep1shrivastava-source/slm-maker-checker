@@ -3683,7 +3683,7 @@ def main():
                     else {"total_questions": 0, "summary_line": "Narrative/structural check completed."}
                 )
                 ai_cv = compute_ai_burstiness_cv(ms_text)
-                if topic.strip().lower() in ("complete bank", "full content", "", "nan"):
+                if topic.strip().lower() in ("complete bank", "full unit", "full content", "", "nan"):
                     _uh = re.search(r"(?im)((?:Unit|Chapter)\s+\d+[:\-\s]+[^\n]{4,90})", ms_text[:1200])
                     if _uh:
                         topic = _uh.group(1).strip()
@@ -3705,7 +3705,7 @@ def main():
                     docx_bytes=_batch_docx_bytes,
                 )
 
-                if topic.strip().lower() in ("complete bank", "full content", "", "nan"):
+                if topic.strip().lower() in ("complete bank", "full unit", "full content", "", "nan"):
                     _uh = re.search(r"(?im)((?:Unit|Chapter)\s+\d+[:\-\s]+[\n]{4,90})", ms_text[:1200])
                     if _uh:
                         topic = _uh.group(1).strip()

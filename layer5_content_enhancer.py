@@ -718,8 +718,8 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
 
     # Helper to find the References heading so added academic sections sit BEFORE References (standard UGC order)
     ref_para = None
-    for p_obj in doc.paragraphs:
-        if re.match(r"^(?:\d+\.\d+\s+)?(?:References|Bibliography)\b", p_obj.text.strip(), re.I):
+    for _idx, p_obj in enumerate(doc.paragraphs):
+        if re.match(r"^(?:\d+\.\d+\s+)?(?:References|Bibliography)\b", p_obj.text.strip(), re.I) and _idx > len(doc.paragraphs) // 2:
             ref_para = p_obj
             break
 
