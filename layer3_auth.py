@@ -213,7 +213,7 @@ def require_team_auth() -> bool:
             st.rerun()
         return True
 
-    _, col_mid, _ = st.columns([1, 1.5, 1])
+    _, col_mid, _ = st.columns([0.05, 3, 0.05])
     with col_mid:
         _hdr={"l1":"## 🔐 Step 1: Layer-1 Content & Script Maker Sign-In","l5":"## 🔐 Step 1: Layer-5 Content Enhancement Studio Sign-In"}.get(_mode,"## 🔐 Step 1: Layer-4 Workplace Sign-In")
         st.markdown(_hdr)

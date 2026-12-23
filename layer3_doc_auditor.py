@@ -424,9 +424,9 @@ st.session_state["_stage0_rendered_in_current_script_run"] = False
 # [SIDE-BY-SIDE LANDING: STAGE 0 LEFT | LOGIN RIGHT]
 if not bool(st.session_state.get('layer3_auth_user')):
     st.markdown('''<style>
-        .block-container { padding-top: 1.5rem !important; max-width: 96% !important; }
+        .block-container { padding-top: 2.2rem !important; max-width: 96% !important; }
     </style>''', unsafe_allow_html=True)
-    _sbs_left, _sbs_right = st.columns([1.6, 1.0], gap='large')
+    _sbs_left, _sbs_right = st.columns([1.25, 1.0], gap='large')
     with _sbs_left:
         # STAGE 0: SYLLABUS VS. SUBJECT STRUCTURE VERIFICATION GATE (SINGLE INSTANCE)
         # ==============================================================================
