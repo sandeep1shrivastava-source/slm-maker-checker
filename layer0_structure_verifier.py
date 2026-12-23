@@ -532,9 +532,13 @@ def verify_batch_structures(syllabus_text: str, structure_files: list[tuple[str,
     courses = extract_all_courses_from_syllabus(syllabus_text)
     summary_rows = []
     detail_rows = []
+    seen_fkeys = set()
 
     for fname, raw in structure_files:
-        f_key = _clean_match_key(fname)
+        f_key = _clean_match_key(re.sub(r"\s*\(\d+\)", "", fname))
+        if f_key in seen_fkeys:
+            continue
+        seen_fkeys.add(f_key)
         struct_docx_bytes = ensure_structure_docx_bytes(raw, fname)
         struct_text, struct_units = _extract_structure_units_text(struct_docx_bytes, fname)
         struct_tokens = _tokenize(struct_text)
@@ -568,7 +572,7 @@ def verify_batch_structures(syllabus_text: str, structure_files: list[tuple[str,
         covered_count = 0
         total_units = max(len(best_course["units"]), 1)
         for u in best_course["units"]:
-            u_tokens = _tokenize(u["unit_title"] + " " + " ".join(u["topics"][:6]))
+            u_tokens = _tokenize(u["unit_title"] + " " + " ".join(u["topics"]))
             if not u_tokens:
                 overlap = 0.0
             else:
