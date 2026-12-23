@@ -78,6 +78,14 @@ def get_current_auth_token() -> str:
     user = st.session_state.get("layer3_auth_user", "Team Member")
     tok = create_signed_auth_token(user)
     st.session_state["layer3_auth_token"] = tok
+    # [LOG USER LOGIN TO INDEX]
+    try:
+        if not st.session_state.get('_idx_login_logged'):
+            from layer5_telemetry import _append_activity_index
+            _append_activity_index(event_type='Login', user_email=str(st.session_state.get('layer3_auth_user', '') or 'unknown'))
+            st.session_state['_idx_login_logged'] = True
+    except Exception:
+        pass
     return tok
 
 
