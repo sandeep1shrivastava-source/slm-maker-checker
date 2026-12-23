@@ -411,6 +411,13 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+from theme_ui import apply_executive_theme
+apply_executive_theme(
+    title="SLM Maker-Checker (Layer 4)",
+    subtitle="Stage 0 Structure Gate & Automated QA Auditor",
+    badge="PORTAL 03 • CONTENT QA",
+)
+
 
 
 

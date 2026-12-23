@@ -44,6 +44,13 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+from theme_ui import apply_executive_theme
+apply_executive_theme(
+    title="SLM Maker-Checker (Layer 5)",
+    subtitle="Manuscript Remediation & University Template Engine",
+    badge="PORTAL 03 • CONTENT QA",
+)
+
 
 
 
