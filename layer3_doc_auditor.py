@@ -1884,7 +1884,7 @@ def build_deterministic_fallback_report(
     _fb_title_low = str(title or "").lower()
     if str(fmt).strip().upper() not in ("MCQ", "QB", "QUESTION BANK") and (
         _fb_title_low.endswith((".xlsx", ".xlsm"))
-        or any(k in _fb_title_low for k in ("mcq", "question bank", "descriptive", "complete bank", "qb"))
+        or any(k in _fb_title_low for k in ("mcq", "question bank", "descriptive", "qb"))
         or (mcq_stats and int(mcq_stats.get("total_questions", 0) or 0) > 0)
     ):
         fmt = "MCQ"
@@ -2269,7 +2269,7 @@ def run_multi_provider_layer3_audit(
     _title_low = str(title or "").lower()
     if fmt_upper not in ("MCQ", "QB", "QUESTION BANK") and (
         _title_low.endswith((".xlsx", ".xlsm"))
-        or any(k in _title_low for k in ("mcq", "question bank", "descriptive", "complete bank", "qb"))
+        or any(k in _title_low for k in ("mcq", "question bank", "descriptive", "qb"))
         or (mcq_stats and int(mcq_stats.get("total_questions", 0) or 0) > 0)
     ):
         fmt = "MCQ"
@@ -3493,7 +3493,7 @@ def main():
     work_df["_prog"] = get_clean_series(col_prog, "General Program")
     work_df["_sem"] = get_clean_series(col_sem, "Semester 1")
     work_df["_subj"] = get_clean_series(col_subj, "General Subject")
-    work_df["_topic"] = get_clean_series(col_topic, "Complete Bank")
+    work_df["_topic"] = get_clean_series(col_topic, "Full Unit")
     work_df["_fmt_raw"] = get_clean_series(col_fmt, "")
     work_df["_syl_link"] = (
         work_df[col_syl].fillna("").astype(str).str.strip()
@@ -3858,7 +3858,7 @@ def _is_qb_filename(_name: str) -> bool:
     _n = str(_name or "").lower()
     return (
         _n.endswith((".xlsx", ".xls", ".csv"))
-        or any(k in _n for k in ("mcq", "descriptive", "question bank", "_qb", "-qb", " qb", "complete bank"))
+        or any(k in _n for k in ("mcq", "descriptive", "question bank", "_qb", "-qb", " qb"))
     )
 
 def _filter_syllabus_boilerplate(_lines: list) -> list:

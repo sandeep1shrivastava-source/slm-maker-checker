@@ -756,7 +756,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
     tbl_rows = payload.get("summary_table_rows") or []
     if tbl_rows:
         cap_p = _insert_body_para()
-        cap_r = cap_p.add_run(f"Table 1: Conceptual & Structural Overview ? {clean_hdr_title}")
+        cap_r = cap_p.add_run(f"Table 1: Conceptual & Structural Overview — {clean_hdr_title}")
         cap_r.bold = True
         cap_r.font.size = Pt(10.5)
         _style_para(cap_p, space_before=10, space_after=4, keep_next=True)

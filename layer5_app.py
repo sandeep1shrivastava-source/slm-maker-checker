@@ -1355,7 +1355,7 @@ def _is_qb_filename(_name: str) -> bool:
     _n = str(_name or "").lower()
     return (
         _n.endswith((".xlsx", ".xls", ".csv"))
-        or any(k in _n for k in ("mcq", "descriptive", "question bank", "_qb", "-qb", " qb", "complete bank"))
+        or any(k in _n for k in ("mcq", "descriptive", "question bank", "_qb", "-qb", " qb"))
     )
 
 def _filter_syllabus_boilerplate(_lines: list) -> list:
