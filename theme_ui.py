@@ -151,6 +151,58 @@ def apply_executive_theme(
           section[data-testid="stSidebar"] div[data-testid="stWidgetLabel"] p {
               color: #F8FAFC !important;
           }
+
+          /* SIDEBAR HIGH CONTRAST FIX */
+          /* Buttons & links inside sidebar (avoid white text on white buttons) */
+          section[data-testid="stSidebar"] div.stButton > button,
+          section[data-testid="stSidebar"] div.stLinkButton > a,
+          section[data-testid="stSidebar"] div.stDownloadButton > button {
+              background-color: #1F2937 !important;
+              color: #F8FAFC !important;
+              -webkit-text-fill-color: #F8FAFC !important;
+              border: 1px solid #475569 !important;
+          }
+          section[data-testid="stSidebar"] div.stButton > button:hover,
+          section[data-testid="stSidebar"] div.stLinkButton > a:hover {
+              background-color: #374151 !important;
+              border-color: #E51937 !important;
+          }
+          /* Primary buttons inside sidebar stay Crimson */
+          section[data-testid="stSidebar"] div.stButton > button[kind="primary"] {
+              background-color: #E51937 !important;
+              border-color: #E51937 !important;
+              color: #FFFFFF !important;
+          }
+          /* Expanders inside sidebar */
+          section[data-testid="stSidebar"] details,
+          section[data-testid="stSidebar"] summary,
+          section[data-testid="stSidebar"] div[data-testid="stExpander"] {
+              background-color: #1F2937 !important;
+              color: #F8FAFC !important;
+              border-color: #374151 !important;
+              border-radius: 0.5rem !important;
+          }
+          /* Alerts / info / success boxes inside sidebar */
+          section[data-testid="stSidebar"] div[data-testid="stAlert"] {
+              background-color: #1E293B !important;
+              color: #F8FAFC !important;
+              border: 1px solid #475569 !important;
+          }
+          /* Code / inline badges inside sidebar */
+          section[data-testid="stSidebar"] code {
+              background-color: #334155 !important;
+              color: #F8FAFC !important;
+          }
+          /* Placeholders & icons inside sidebar inputs */
+          section[data-testid="stSidebar"] input::placeholder,
+          section[data-testid="stSidebar"] textarea::placeholder {
+              color: #CBD5E1 !important;
+              -webkit-text-fill-color: #CBD5E1 !important;
+          }
+          section[data-testid="stSidebar"] svg {
+              fill: #F8FAFC !important;
+              color: #F8FAFC !important;
+          }
         </style>
         """,
         unsafe_allow_html=True,
