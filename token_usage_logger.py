@@ -79,7 +79,7 @@ def log_gemini_usage(
         svc.spreadsheets().values().append(
             spreadsheetId=spreadsheet_id,
             range=f"{sheet_name}!A1",
-            valueInputOption="USER_ENTERED",
+            valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": row},
         ).execute()
@@ -166,7 +166,7 @@ def log_gemini_rest_usage(
         svc.spreadsheets().values().append(
             spreadsheetId=sid,
             range=f"{sheet_name}!A1",
-            valueInputOption="USER_ENTERED",
+            valueInputOption="RAW",
             insertDataOption="INSERT_ROWS",
             body={"values": row},
         ).execute()
