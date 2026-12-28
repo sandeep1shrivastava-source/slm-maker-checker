@@ -192,6 +192,20 @@ def _get_sheets_svc_auto():
             c = st.session_state.get(k)
             if c is not None and hasattr(c, "valid"):
                 return build("sheets", "v4", credentials=c, cache_discovery=False)
+        # 2b. Fallback: gcp_user_oauth with refresh_token in Streamlit Secrets
+        if "gcp_user_oauth" in st.secrets:
+            raw = dict(st.secrets["gcp_user_oauth"])
+            if raw.get("refresh_token") and raw.get("client_id") and raw.get("client_secret"):
+                from google.oauth2.credentials import Credentials as UserCredentials
+                creds = UserCredentials(
+                    token=raw.get("token"),
+                    refresh_token=raw.get("refresh_token"),
+                    token_uri=raw.get("token_uri", "https://oauth2.googleapis.com/token"),
+                    client_id=raw.get("client_id"),
+                    client_secret=raw.get("client_secret"),
+                    scopes=raw.get("scopes") or ["https://www.googleapis.com/auth/spreadsheets"],
+                )
+                return build("sheets", "v4", credentials=creds, cache_discovery=False)
         # 3. Fallback: Service Account in Streamlit Secrets
         if "gcp_service_account" in st.secrets:
             from google.oauth2.service_account import Credentials
