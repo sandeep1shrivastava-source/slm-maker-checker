@@ -179,26 +179,25 @@ def _extract_sheet_id(raw: str) -> str:
     return m.group(1) if m else raw
 
 def _get_sheets_svc_auto():
-    """Builds a Google Sheets v4 client from gcp_service_account or gcp_user_oauth in Streamlit Secrets."""
+    """Reuses active OAuth Sheets client/creds from st.session_state, or falls back to gcp_service_account."""
     try:
         from googleapiclient.discovery import build
+        # 1. Reuse already-built Sheets service from session_state if present
+        for k in ("sheets_svc", "l5_sheets_svc", "layer5_sheets_svc", "google_sheets_svc"):
+            svc = st.session_state.get(k)
+            if svc is not None and hasattr(svc, "spreadsheets"):
+                return svc
+        # 2. Reuse active Google OAuth credentials object from session_state if present
+        for k in ("gcp_creds", "google_creds", "oauth_creds", "l5_gcp_creds", "creds", "credentials"):
+            c = st.session_state.get(k)
+            if c is not None and hasattr(c, "valid"):
+                return build("sheets", "v4", credentials=c, cache_discovery=False)
+        # 3. Fallback: Service Account in Streamlit Secrets
         if "gcp_service_account" in st.secrets:
             from google.oauth2.service_account import Credentials
             creds = Credentials.from_service_account_info(
                 dict(st.secrets["gcp_service_account"]),
                 scopes=["https://www.googleapis.com/auth/spreadsheets"],
-            )
-            return build("sheets", "v4", credentials=creds, cache_discovery=False)
-        if "gcp_user_oauth" in st.secrets:
-            from google.oauth2.credentials import Credentials as UserCredentials
-            raw = dict(st.secrets["gcp_user_oauth"])
-            creds = UserCredentials(
-                token=raw.get("token"),
-                refresh_token=raw.get("refresh_token"),
-                token_uri=raw.get("token_uri", "https://oauth2.googleapis.com/token"),
-                client_id=raw.get("client_id"),
-                client_secret=raw.get("client_secret"),
-                scopes=raw.get("scopes") or ["https://www.googleapis.com/auth/spreadsheets"],
             )
             return build("sheets", "v4", credentials=creds, cache_discovery=False)
     except Exception:
