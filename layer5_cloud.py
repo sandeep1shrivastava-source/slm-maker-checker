@@ -585,7 +585,7 @@ def sync_layer5_sheet_row(
         meta = sheets_svc.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets.properties.title").execute()
         for s in meta.get("sheets", []):
             lt = s.get("properties", {}).get("title", "")
-            if lt and (lt == resolved_tab or lt[:31] == resolved_tab[:31]):
+            if lt and (lt == resolved_tab or (' '.join(lt.split()[:10])) == (' '.join(resolved_tab.split()[:10]))):
                 resolved_tab = lt
                 break
     except Exception:

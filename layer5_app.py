@@ -1184,6 +1184,13 @@ with tab_batch:
                                                     pl.setdefault("summary_table_rows", fb.get("summary_table_rows", []))
                                                     pl.setdefault("inline_citations", fb.get("inline_citations", []))
                                                     pl["clean_title"] = topic
+                                                    # Map Gemini remediation schema keys so Word builder applies audit fixes
+                                                    if not pl.get("prose_rewrites") and pl.get("ai_burstiness_rewrites"):
+                                                        pl["prose_rewrites"] = pl["ai_burstiness_rewrites"]
+                                                    if not pl.get("cyp_questions") and pl.get("missing_pedagogical_blocks"):
+                                                        pl["cyp_questions"] = pl["missing_pedagogical_blocks"]
+                                                    if not pl.get("glossary_terms") and pl.get("technical_and_conceptual_patches"):
+                                                        pl["glossary_terms"] = pl["technical_and_conceptual_patches"]
                                             _bld_res = build_updated_manuscript_bytes(m_bytes, m_fname, topic, subj, pl)
                                             if isinstance(_bld_res, (bytes, bytearray)):
                                                 final_bytes, ext_out, mime_t = bytes(_bld_res), ".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
