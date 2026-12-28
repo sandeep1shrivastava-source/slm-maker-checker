@@ -1176,7 +1176,9 @@ with tab_batch:
                                                 pl = call_layer5_llm(pr, ai_provider, api_keys, fb)
                                                 pl = {'prose_rewrites': pl} if isinstance(pl, list) else (pl if isinstance(pl, dict) else {})
                                                 if not any(pl.get(k) for k in ("prose_rewrites", "cyp_questions", "glossary_terms")):
-                                                    st.warning(f"Row {s_row} ({topic}): LLM returned empty remediation JSON; applying domain-aware deterministic fallback.")
+                                                    _lerr = st.session_state.get("_l5_last_llm_err", "")
+                                                    _pkeys = list(pl.keys()) if isinstance(pl, dict) else type(pl).__name__
+                                                    st.warning(f"Row {s_row} ({topic}): LLM returned empty remediation JSON (keys={_pkeys}, err={_lerr!r}); applying domain-aware deterministic fallback.")
                                                     pl = fb
                                                 else:
                                                     pl.setdefault("summary_table_rows", fb.get("summary_table_rows", []))

@@ -268,7 +268,12 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
                 except Exception:
                     pass
                 txt = _rj["candidates"][0]["content"]["parts"][0]["text"]
-                return _parse_json_lenient(txt)
+                parsed = _parse_json_lenient(txt)
+                if not parsed:
+                    st.session_state["_l5_last_llm_err"] = f"Parse failed (len={len(txt)}): {txt[:180]!r}"
+                else:
+                    st.session_state["_l5_last_llm_err"] = ""
+                return parsed
             elif provider.startswith("OpenAI"):
                 if not oai_key:
                     raise RuntimeError("Missing OpenAI API key (set OPENAI_API_KEY in Streamlit Secrets or sidebar).")
