@@ -1,0 +1,127 @@
+import datetime
+import pandas as pd
+import streamlit as st
+from zoneinfo import ZoneInfo
+
+IST = ZoneInfo("Asia/Kolkata")
+LOG_COLUMNS = [
+    "timestamp_ist",
+    "date",
+    "user_email",
+    "app_layer",
+    "model",
+    "action",
+    "input_tokens",
+    "output_tokens",
+    "thought_tokens",
+    "total_tokens",
+]
+
+
+def _get_current_user() -> str:
+    for k in ("user_email", "auth_email", "logged_in_email", "email"):
+        val = str(st.session_state.get(k, "")).strip().lower()
+        if "@" in val:
+            return val
+    return "unknown_user"
+
+
+def _compute_periods(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds Indian FY (Apr-Mar), Quarter, Half-Year, and Month columns."""
+    dt = pd.to_datetime(df["date"], errors="coerce")
+    df = df.copy()
+    df["month"] = dt.dt.strftime("%Y-%m")
+    # Indian Financial Year: Apr–Mar
+    fy_start = dt.dt.year.where(dt.dt.month >= 4, dt.dt.year - 1)
+    df["fy"] = fy_start.apply(lambda y: f"FY{int(y)}-{str(int(y)+1)[-2:]}" if pd.notna(y) else "")
+    # FY Quarters: Q1=Apr-Jun, Q2=Jul-Sep, Q3=Oct-Dec, Q4=Jan-Mar
+    q_map = {4: "Q1", 5: "Q1", 6: "Q1", 7: "Q2", 8: "Q2", 9: "Q2",
+             10: "Q3", 11: "Q3", 12: "Q3", 1: "Q4", 2: "Q4", 3: "Q4"}
+    df["quarter"] = dt.dt.month.map(q_map).fillna("")
+    # Six-Monthly (H1=Apr-Sep, H2=Oct-Mar)
+    df["half_year"] = dt.dt.month.apply(lambda m: "H1 (Apr-Sep)" if 4 <= m <= 9 else "H2 (Oct-Mar)" if pd.notna(m) else "")
+    return df
+
+
+def log_gemini_usage(
+    sheets_svc,
+    spreadsheet_id: str,
+    response,
+    app_layer: str,
+    model: str,
+    action: str,
+    user_email: str = "",
+    sheet_name: str = "TokenLog",
+):
+    """Extracts usage_metadata from a Gemini response and appends 1 row to Google Sheets."""
+    um = getattr(response, "usage_metadata", None)
+    if um is None:
+        return
+    in_tok = int(getattr(um, "prompt_token_count", 0) or 0)
+    out_tok = int(getattr(um, "candidates_token_count", 0) or 0)
+    th_tok = int(getattr(um, "thoughts_token_count", 0) or 0)
+    tot_tok = int(getattr(um, "total_token_count", 0) or (in_tok + out_tok + th_tok))
+
+    now = datetime.datetime.now(IST)
+    row = [[
+        now.strftime("%Y-%m-%d %H:%M:%S"),
+        now.strftime("%Y-%m-%d"),
+        user_email or _get_current_user(),
+        app_layer,
+        model,
+        action,
+        in_tok,
+        out_tok,
+        th_tok,
+        tot_tok,
+    ]]
+    if sheets_svc and spreadsheet_id:
+        sheets_svc.spreadsheets().values().append(
+            spreadsheetId=spreadsheet_id,
+            range=f"{sheet_name}!A1",
+            valueInputOption="USER_ENTERED",
+            insertDataOption="INSERT_ROWS",
+            body={"values": row},
+        ).execute()
+
+
+def render_token_usage_index(sheets_svc, spreadsheet_id: str, sheet_name: str = "TokenLog"):
+    """Renders the Token Usage Index inside Streamlit (Date / Month / Quarter / 6-Month / FY)."""
+    st.subheader("Gemini Token Consumption Index")
+    if not sheets_svc or not spreadsheet_id:
+        st.info("Configure `TOKEN_LOG_SHEET_ID` in Streamlit Secrets to view live usage.")
+        return
+
+    res = sheets_svc.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id, range=f"{sheet_name}!A:J"
+    ).execute()
+    values = res.get("values", [])
+    if len(values) < 2:
+        st.info("No token usage logged yet.")
+        return
+
+    df = pd.DataFrame(values[1:], columns=LOG_COLUMNS)
+    for col in ("input_tokens", "output_tokens", "thought_tokens", "total_tokens"):
+        df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
+    df = _compute_periods(df)
+
+    view = st.radio(
+        "Aggregate by:",
+        ["Datewise", "Monthwise", "Quarterwise (FY)", "Six-Monthly (FY)", "FY"],
+        horizontal=True,
+    )
+    group_map = {
+        "Datewise": ["date", "user_email"],
+        "Monthwise": ["month", "user_email"],
+        "Quarterwise (FY)": ["fy", "quarter", "user_email"],
+        "Six-Monthly (FY)": ["fy", "half_year", "user_email"],
+        "FY": ["fy", "user_email"],
+    }
+    summary = (
+        df.groupby(group_map[view], as_index=False)[
+            ["input_tokens", "output_tokens", "thought_tokens", "total_tokens"]
+        ]
+        .sum()
+        .sort_values(by="total_tokens", ascending=False)
+    )
+    st.dataframe(summary, use_container_width=True)
