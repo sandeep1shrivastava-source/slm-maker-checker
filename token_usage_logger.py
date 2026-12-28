@@ -179,7 +179,7 @@ def _extract_sheet_id(raw: str) -> str:
     return m.group(1) if m else raw
 
 def _get_sheets_svc_auto():
-    """Builds a Google Sheets v4 client from Streamlit Secrets if available."""
+    """Builds a Google Sheets v4 client from gcp_service_account or gcp_user_oauth in Streamlit Secrets."""
     try:
         from googleapiclient.discovery import build
         if "gcp_service_account" in st.secrets:
@@ -187,6 +187,18 @@ def _get_sheets_svc_auto():
             creds = Credentials.from_service_account_info(
                 dict(st.secrets["gcp_service_account"]),
                 scopes=["https://www.googleapis.com/auth/spreadsheets"],
+            )
+            return build("sheets", "v4", credentials=creds, cache_discovery=False)
+        if "gcp_user_oauth" in st.secrets:
+            from google.oauth2.credentials import Credentials as UserCredentials
+            raw = dict(st.secrets["gcp_user_oauth"])
+            creds = UserCredentials(
+                token=raw.get("token"),
+                refresh_token=raw.get("refresh_token"),
+                token_uri=raw.get("token_uri", "https://oauth2.googleapis.com/token"),
+                client_id=raw.get("client_id"),
+                client_secret=raw.get("client_secret"),
+                scopes=raw.get("scopes") or ["https://www.googleapis.com/auth/spreadsheets"],
             )
             return build("sheets", "v4", credentials=creds, cache_discovery=False)
     except Exception:
