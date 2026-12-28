@@ -263,6 +263,8 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
                         output_tokens=_um.get("candidatesTokenCount", 0),
                         cached_tokens=_um.get("cachedContentTokenCount", 0),
                     )
+                    from token_usage_logger import log_gemini_rest_usage
+                    log_gemini_rest_usage(_um, app_layer="Layer 5", model=model_id, action="Remediation")
                 except Exception:
                     pass
                 txt = _rj["candidates"][0]["content"]["parts"][0]["text"]

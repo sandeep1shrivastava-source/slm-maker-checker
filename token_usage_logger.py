@@ -125,3 +125,45 @@ def render_token_usage_index(sheets_svc, spreadsheet_id: str, sheet_name: str = 
         .sort_values(by="total_tokens", ascending=False)
     )
     st.dataframe(summary, use_container_width=True)
+
+
+def log_gemini_rest_usage(
+    usage_metadata: dict,
+    app_layer: str,
+    model: str,
+    action: str,
+    sheets_svc=None,
+    spreadsheet_id: str = "",
+    user_email: str = "",
+    sheet_name: str = "TokenLog",
+):
+    """Logs token usage from Gemini REST API usageMetadata dict (camelCase keys)."""
+    if not isinstance(usage_metadata, dict) or not usage_metadata:
+        return
+    in_tok = int(usage_metadata.get("promptTokenCount", 0) or 0)
+    out_tok = int(usage_metadata.get("candidatesTokenCount", 0) or 0)
+    th_tok = int(usage_metadata.get("thoughtsTokenCount", 0) or 0)
+    tot_tok = int(usage_metadata.get("totalTokenCount", 0) or (in_tok + out_tok + th_tok))
+
+    now = datetime.datetime.now(IST)
+    row = [[
+        now.strftime("%Y-%m-%d %H:%M:%S"),
+        now.strftime("%Y-%m-%d"),
+        user_email or _get_current_user(),
+        app_layer,
+        model,
+        action,
+        in_tok,
+        out_tok,
+        th_tok,
+        tot_tok,
+    ]]
+    sid = spreadsheet_id or str(st.secrets.get("TOKEN_LOG_SHEET_ID", "")).strip()
+    if sheets_svc and sid:
+        sheets_svc.spreadsheets().values().append(
+            spreadsheetId=sid,
+            range=f"{sheet_name}!A1",
+            valueInputOption="USER_ENTERED",
+            insertDataOption="INSERT_ROWS",
+            body={"values": row},
+        ).execute()
