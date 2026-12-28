@@ -2104,6 +2104,8 @@ def call_gemini_rest(api_key: str, model_id: str, system_instruction: str, user_
             cached_tokens=_um.get("cachedContentTokenCount", 0),
             exec_mode="Layer-4 QA Audit",
         )
+        from token_usage_logger import log_gemini_rest_usage
+        log_gemini_rest_usage(_um, app_layer="Layer 4", model=model_id, action="QA Audit")
     except Exception:
         pass
     raw_text = _rj["candidates"][0]["content"]["parts"][0]["text"]
