@@ -76,7 +76,7 @@ def log_gemini_usage(
         tot_tok,
     ]]
     if sheets_svc and spreadsheet_id:
-        sheets_svc.spreadsheets().values().append(
+        svc.spreadsheets().values().append(
             spreadsheetId=spreadsheet_id,
             range=f"{sheet_name}!A1",
             valueInputOption="USER_ENTERED",
@@ -88,6 +88,8 @@ def log_gemini_usage(
 def render_token_usage_index(sheets_svc, spreadsheet_id: str, sheet_name: str = "TokenLog"):
     """Renders the Token Usage Index inside Streamlit (Date / Month / Quarter / 6-Month / FY)."""
     st.subheader("Gemini Token Consumption Index")
+    spreadsheet_id = _extract_sheet_id(spreadsheet_id or st.secrets.get("TOKEN_LOG_SHEET_ID", ""))
+    sheets_svc = sheets_svc or _get_sheets_svc_auto()
     if not sheets_svc or not spreadsheet_id:
         st.info("Configure `TOKEN_LOG_SHEET_ID` in Streamlit Secrets to view live usage.")
         return
@@ -158,12 +160,35 @@ def log_gemini_rest_usage(
         th_tok,
         tot_tok,
     ]]
-    sid = spreadsheet_id or str(st.secrets.get("TOKEN_LOG_SHEET_ID", "")).strip()
-    if sheets_svc and sid:
-        sheets_svc.spreadsheets().values().append(
+    sid = _extract_sheet_id(spreadsheet_id or st.secrets.get("TOKEN_LOG_SHEET_ID", ""))
+    svc = sheets_svc or _get_sheets_svc_auto()
+    if svc and sid:
+        svc.spreadsheets().values().append(
             spreadsheetId=sid,
             range=f"{sheet_name}!A1",
             valueInputOption="USER_ENTERED",
             insertDataOption="INSERT_ROWS",
             body={"values": row},
         ).execute()
+
+import re as _re
+
+def _extract_sheet_id(raw: str) -> str:
+    raw = str(raw or "").strip()
+    m = _re.search(r"/spreadsheets/d/([a-zA-Z0-9_-]+)", raw)
+    return m.group(1) if m else raw
+
+def _get_sheets_svc_auto():
+    """Builds a Google Sheets v4 client from Streamlit Secrets if available."""
+    try:
+        from googleapiclient.discovery import build
+        if "gcp_service_account" in st.secrets:
+            from google.oauth2.service_account import Credentials
+            creds = Credentials.from_service_account_info(
+                dict(st.secrets["gcp_service_account"]),
+                scopes=["https://www.googleapis.com/auth/spreadsheets"],
+            )
+            return build("sheets", "v4", credentials=creds, cache_discovery=False)
+    except Exception:
+        pass
+    return None

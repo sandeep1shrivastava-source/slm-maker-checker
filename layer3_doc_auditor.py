@@ -3883,3 +3883,11 @@ def _filter_syllabus_boilerplate(_lines: list) -> list:
         _cleaned.append(_s)
     return _cleaned if _cleaned else list(_lines)
 
+
+# --- Gemini Token Usage Index ---
+try:
+    with st.expander("Gemini Token Usage Index (Date / Month / Quarter / 6-Month / FY)", expanded=False):
+        from token_usage_logger import render_token_usage_index
+        render_token_usage_index(None, st.secrets.get("TOKEN_LOG_SHEET_ID", ""))
+except Exception as _tok_ui_err:
+    pass
