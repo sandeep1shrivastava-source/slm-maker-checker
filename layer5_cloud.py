@@ -244,7 +244,7 @@ def call_layer5_llm(prompt: str, provider: str, api_keys: dict, fallback_payload
             if provider.startswith("Gemini"):
                 if not gem_key:
                     raise RuntimeError("Missing Gemini API key (set GEMINI_API_KEY in Streamlit Secrets or sidebar).")
-                model_id = "gemini-3.1-pro-preview" if attempt == 0 else "gemini-3-flash-preview"
+                model_id = "gemini-3-flash-preview" if attempt == 0 else "gemini-3-flash-preview"
                 resp = requests.post(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={gem_key}",
                     json={"contents": [{"parts": [{"text": prompt}]}], "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 16384}},
