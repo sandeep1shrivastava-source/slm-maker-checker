@@ -692,8 +692,11 @@ def _clean_md_for_docx(text: str) -> str:
     t = t.replace("###", "")
     t = t.replace("**", "")
     t = t.replace("`", "")
-    t = _re_clean.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"", t)
-    return _re_clean.sub(r"[ 	]{2,}", " ", t).strip()
+    # Properly escaped backreference (no literal \x01 control char)
+    t = _re_clean.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", lambda m: m.group(1), t)
+    # Strip any NULL bytes or XML-incompatible control characters
+    t = _re_clean.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", t)
+    return _re_clean.sub(r"[ \t]{2,}", " ", t).strip()
 
 def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
     import docx
