@@ -469,3 +469,11 @@ def _filter_syllabus_boilerplate(_lines: list) -> list:
         _cleaned.append(_s)
     return _cleaned if _cleaned else list(_lines)
 
+# --- Sidebar Logout Control ---
+with st.sidebar:
+    st.divider()
+    if st.button("Logout", key="sidebar_logout_btn", use_container_width=True):
+        for _k in list(st.session_state.keys()):
+            if any(_tok in _k.lower() for _tok in ("auth", "user", "role", "login", "token", "email", "session")):
+                st.session_state.pop(_k, None)
+        st.rerun()

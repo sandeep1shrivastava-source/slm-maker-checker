@@ -1640,3 +1640,12 @@ try:
         render_token_usage_index(None, st.secrets.get("TOKEN_LOG_SHEET_ID", ""))
 except Exception as _tok_ui_err:
     pass
+
+# --- Sidebar Logout Control ---
+with st.sidebar:
+    st.divider()
+    if st.button("Logout", key="sidebar_logout_btn", use_container_width=True):
+        for _k in list(st.session_state.keys()):
+            if any(_tok in _k.lower() for _tok in ("auth", "user", "role", "login", "token", "email", "session")):
+                st.session_state.pop(_k, None)
+        st.rerun()
