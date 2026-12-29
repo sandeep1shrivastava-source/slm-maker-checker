@@ -615,7 +615,7 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
                 if m_web:
                     org = m_web.group(1).strip()
                     doc_t = m_web.group(2).strip()[:32]
-                    citations.append(f"({org} ? {doc_t})")
+                    citations.append(f"({org}, {doc_t})")
 
     # 4. Build Table 1 rows from real body sections
     table_rows = []
@@ -835,8 +835,15 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
                 or item.get("content")
                 or item.get("text")
                 or item.get("body")
+                or item.get("description")
+                or item.get("draft")
+                or item.get("details")
+                or item.get("recommendation")
                 or ""
             ).strip()
+            if not a_txt:
+                _extras = [f"{k}: {v}" for k, v in item.items() if str(v).strip() and str(v).strip() != q_txt]
+                a_txt = " | ".join(_extras).strip()
             if q_txt or a_txt:
                 valid_cyp.append((q_txt, a_txt))
         elif isinstance(item, str) and item.strip():
@@ -882,8 +889,16 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
                 or g_item.get("fix")
                 or g_item.get("content")
                 or g_item.get("explanation")
+                or g_item.get("replacement")
+                or g_item.get("proposed_text")
+                or g_item.get("description")
+                or g_item.get("draft")
+                or g_item.get("recommendation")
                 or ""
             ).strip()
+            if not df:
+                _g_extras = [f"{v}" for k, v in g_item.items() if str(v).strip() and str(v).strip() != tm]
+                df = " — ".join(_g_extras).strip()
             if tm or df:
                 valid_gloss.append((tm, df))
         elif isinstance(g_item, str) and g_item.strip():
