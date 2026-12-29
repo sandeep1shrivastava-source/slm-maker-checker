@@ -815,45 +815,111 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
             sp_after = _insert_body_para()
             _style_para(sp_after, space_after=6)
 
-    # 3. Insert Check Your Progress & Model Answer Key (clean bold Q1..Qn & Answer formatting)
-    cyp_list = payload.get("cyp_questions") or []
-    if cyp_list:
+    # 3. Insert Check Your Progress & Model Answer Key (flexible schema keys, skip blank entries)
+    cyp_list = payload.get("cyp_questions") or payload.get("missing_pedagogical_blocks") or []
+    valid_cyp = []
+    for item in cyp_list:
+        if isinstance(item, dict):
+            q_txt = str(
+                item.get("question")
+                or item.get("prompt")
+                or item.get("title")
+                or item.get("block_type")
+                or item.get("heading")
+                or ""
+            ).strip()
+            a_txt = str(
+                item.get("answer")
+                or item.get("model_answer")
+                or item.get("solution")
+                or item.get("content")
+                or item.get("text")
+                or item.get("body")
+                or ""
+            ).strip()
+            if q_txt or a_txt:
+                valid_cyp.append((q_txt, a_txt))
+        elif isinstance(item, str) and item.strip():
+            valid_cyp.append((item.strip(), ""))
+
+    if valid_cyp:
         _insert_heading("Check Your Progress (CYP) & Model Answer Key")
-        for idx_q, item in enumerate(cyp_list, start=1):
+        for idx_q, (q_txt, ans_raw) in enumerate(valid_cyp, start=1):
             q_p = _insert_body_para()
             rq1 = q_p.add_run(f"Q{idx_q}. ")
             rq1.bold = True
-            rq2 = q_p.add_run(str(item.get("question", "")).strip())
+            rq2 = q_p.add_run(q_txt or "Pedagogical Remediation Block")
             rq2.bold = True
             _style_para(q_p, space_before=6, space_after=2, keep_next=True)
 
-            ans_raw = str(item.get("answer", "")).strip()
-            # Trim cleanly at last complete sentence boundary so answers never end mid-word
-            if len(ans_raw) >= 450 and "." in ans_raw[200:]:
-                ans_raw = ans_raw[:ans_raw.rfind(".") + 1]
-            a_p = _insert_body_para()
-            ra1 = a_p.add_run("Model Answer: ")
-            ra1.bold = True
-            ra1.font.color.rgb = RGBColor(0x1F, 0x4E, 0x79)
-            ra2 = a_p.add_run(ans_raw)
-            _style_para(a_p, space_before=0, space_after=6)
+            if ans_raw:
+                if len(ans_raw) >= 450 and "." in ans_raw[200:]:
+                    ans_raw = ans_raw[:ans_raw.rfind(".") + 1]
+                a_p = _insert_body_para()
+                ra1 = a_p.add_run("Model Answer: ")
+                ra1.bold = True
+                ra1.font.color.rgb = RGBColor(0x1F, 0x4E, 0x79)
+                ra2 = a_p.add_run(ans_raw)
+                _style_para(a_p, space_before=0, space_after=6)
 
-    # 4. Insert Expanded Key Terms & Glossary (clean bold term + complete sentence definition)
-    glossary = payload.get("glossary_terms") or []
-    if glossary:
+    # 4. Insert Expanded Key Terms & Glossary / Technical Patches (clean bullet, skip blank entries)
+    glossary = payload.get("glossary_terms") or payload.get("technical_and_conceptual_patches") or []
+    valid_gloss = []
+    for g_item in glossary:
+        if isinstance(g_item, dict):
+            tm = str(
+                g_item.get("term")
+                or g_item.get("location")
+                or g_item.get("section")
+                or g_item.get("topic")
+                or g_item.get("issue")
+                or ""
+            ).strip()
+            df = str(
+                g_item.get("definition")
+                or g_item.get("patch")
+                or g_item.get("corrected_text")
+                or g_item.get("fix")
+                or g_item.get("content")
+                or g_item.get("explanation")
+                or ""
+            ).strip()
+            if tm or df:
+                valid_gloss.append((tm, df))
+        elif isinstance(g_item, str) and g_item.strip():
+            valid_gloss.append(("Note", g_item.strip()))
+
+    if valid_gloss:
         _insert_heading("Key Terms & Glossary")
-        for g_item in glossary:
-            tm = str(g_item.get("term", "")).strip()
-            df = str(g_item.get("definition", "")).strip()
+        for tm, df in valid_gloss:
             if len(df) >= 180 and "." in df[80:]:
                 df = df[:df.rfind(".") + 1]
             elif df and df[-1] not in ".!?":
                 df += "."
             g_p = _insert_body_para()
-            rg1 = g_p.add_run(f"? {tm}: ")
+            rg1 = g_p.add_run(f"• {tm}: " if tm else "• ")
             rg1.bold = True
             rg2 = g_p.add_run(df)
             _style_para(g_p, space_before=1, space_after=4)
+
+    # 5. Replace Summary body paragraph(s) if LLM provided a Summary rewrite
+    _sum_rewrite = str(payload.get("summary_rewrite") or payload.get("rewritten_summary") or "").strip()
+    if not _sum_rewrite:
+        for _rw in (payload.get("ai_burstiness_rewrites") or []) + (payload.get("technical_and_conceptual_patches") or []):
+            if isinstance(_rw, dict):
+                _loc = str(_rw.get("section") or _rw.get("location") or _rw.get("heading") or "").lower()
+                if "summary" in _loc:
+                    _cand = str(_rw.get("rewritten_text") or _rw.get("patch") or _rw.get("corrected_text") or _rw.get("content") or "").strip()
+                    if len(_cand) > 60:
+                        _sum_rewrite = _cand
+                        break
+    if _sum_rewrite:
+        for _i_p, _p_obj in enumerate(doc.paragraphs):
+            _pt = (_p_obj.text or "").strip().lower()
+            if _pt in ("summary", "unit summary", "chapter summary") or _pt.endswith(".4 summary") or _pt.endswith(" summary"):
+                if _i_p + 1 < len(doc.paragraphs):
+                    doc.paragraphs[_i_p + 1].text = _sum_rewrite
+                break
 
     buf = io.BytesIO()
     doc.save(buf)
