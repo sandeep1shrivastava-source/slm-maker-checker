@@ -282,6 +282,43 @@ def build_surgical_fixit_docx(title: str, subject: str, fixit_payload: dict) -> 
             else:
                 row_cells[0].text = str(it)
 
+
+    # 6. Apply QA Report rewrites & inline technical patches directly inside target sections
+    _bw_list = payload.get("ai_burstiness_rewrites") or payload.get("prose_rewrites") or []
+    for _bw in _bw_list:
+        if not isinstance(_bw, dict):
+            continue
+        _orig_sn = str(_bw.get("original_excerpt") or _bw.get("original_text") or _bw.get("before") or "").strip()
+        _new_sn = _clean_md_for_docx(
+            _bw.get("rewritten_text") or _bw.get("after") or _bw.get("revised_text") or _bw.get("ready_to_paste_content") or ""
+        )
+        if _orig_sn and _new_sn and len(_orig_sn) >= 25:
+            _key = _orig_sn[:60].lower()
+            for _p_obj in doc.paragraphs:
+                if _key in (_p_obj.text or "").lower():
+                    _p_obj.text = _new_sn
+                    break
+
+    # 7. Insert technical patches directly after their matching section heading (e.g., 12.1.1, 12.1.3)
+    _tech_patches = payload.get("technical_and_conceptual_patches") or []
+    for _tp in _tech_patches:
+        if not isinstance(_tp, dict):
+            continue
+        _loc = str(_tp.get("location") or _tp.get("section") or "").strip()
+        _body = _clean_md_for_docx(
+            _tp.get("ready_to_paste_content") or _tp.get("patch") or _tp.get("corrected_text") or _tp.get("replacement") or ""
+        )
+        _m = _re_clean.search(r"(\d+\.\d+(?:\.\d+)?)", _loc)
+        if _m and _body:
+            _sec_num = _m.group(1)
+            for _p_obj in doc.paragraphs:
+                if (_p_obj.text or "").strip().startswith(_sec_num):
+                    _new_p = doc.add_paragraph()
+                    _p_obj._p.addnext(_new_p._p)
+                    _r_tp = _new_p.add_run(f"[QA Patch {_sec_num}] {_body}")
+                    _style_para(_new_p, space_before=4, space_after=6)
+                    break
+
     buf = io.BytesIO()
     doc.save(buf)
     out_bytes = buf.getvalue()
@@ -877,7 +914,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
             _style_para(q_p, space_before=6, space_after=2, keep_next=True)
 
             if ans_raw:
-                if len(ans_raw) >= 450 and "." in ans_raw[200:]:
+                if len(ans_raw) >= 2000 and "." in ans_raw[400:]:
                     ans_raw = ans_raw[:ans_raw.rfind(".") + 1]
                 a_p = _insert_body_para()
                 ra1 = a_p.add_run("Model Answer: ")
@@ -925,7 +962,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
     if valid_gloss:
         _insert_heading("Key Terms & Glossary")
         for tm, df in valid_gloss:
-            if len(df) >= 180 and "." in df[80:]:
+            if len(df) >= 1800 and "." in df[400:]:
                 df = df[:df.rfind(".") + 1]
             elif df and df[-1] not in ".!?":
                 df += "."
