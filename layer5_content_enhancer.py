@@ -642,6 +642,22 @@ def build_deterministic_remediation_payload(title: str, subject: str, ch_txt: st
     }
 
 
+
+import re as _re_clean
+def _clean_md_for_docx(text: str) -> str:
+    t = str(text or "")
+    # Strip raw dict-dump prefix if present
+    if "ready_to_paste_content:" in t:
+        t = t.split("ready_to_paste_content:", 1)[1].strip()
+    t = _re_clean.sub(r"```[a-zA-Z]*\s*", "", t)
+    t = t.replace("```", "")
+    t = _re_clean.sub(r"(?m)^#{1,6}\s*", "", t)
+    t = t.replace("###", "")
+    t = t.replace("**", "")
+    t = t.replace("`", "")
+    t = _re_clean.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"", t)
+    return _re_clean.sub(r"[ 	]{2,}", " ", t).strip()
+
 def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
     import docx
     from docx.shared import Inches, Pt, RGBColor
@@ -838,6 +854,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
                 or item.get("description")
                 or item.get("draft")
                 or item.get("details")
+                or item.get("ready_to_paste_content")
                 or item.get("recommendation")
                 or ""
             ).strip()
@@ -866,7 +883,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
                 ra1 = a_p.add_run("Model Answer: ")
                 ra1.bold = True
                 ra1.font.color.rgb = RGBColor(0x1F, 0x4E, 0x79)
-                ra2 = a_p.add_run(ans_raw)
+                ra2 = a_p.add_run(_clean_md_for_docx(ans_raw))
                 _style_para(a_p, space_before=0, space_after=6)
 
     # 4. Insert Expanded Key Terms & Glossary / Technical Patches (clean bullet, skip blank entries)
@@ -893,6 +910,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
                 or g_item.get("proposed_text")
                 or g_item.get("description")
                 or g_item.get("draft")
+                or g_item.get("ready_to_paste_content")
                 or g_item.get("recommendation")
                 or ""
             ).strip()
@@ -914,7 +932,7 @@ def build_updated_manuscript_bytes(orig_bytes: bytes, *args):
             g_p = _insert_body_para()
             rg1 = g_p.add_run(f"• {tm}: " if tm else "• ")
             rg1.bold = True
-            rg2 = g_p.add_run(df)
+            rg2 = g_p.add_run(_clean_md_for_docx(df))
             _style_para(g_p, space_before=1, space_after=4)
 
     # 5. Replace Summary body paragraph(s) if LLM provided a Summary rewrite
